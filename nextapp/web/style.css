@@ -31,3 +31,5 @@ input{width:100%;min-width:0}
 #install-help h2{margin-top:0;font-size:1.25rem}
 #install-help p{line-height:1.45}
 #install-help form{justify-content:flex-end;margin-bottom:0}
+
+#install{background:#f47a22;color:#23142e;border-color:#f47a22;font-weight:750}
