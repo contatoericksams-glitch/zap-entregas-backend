@@ -1,6 +1,6 @@
-const cacheName = 'nextapp-pwa-v1';
+const cacheName = 'nextapp-pwa-v2';
 const assets = ['./', './index.html', './style.css', './app.js', './capture.js',
-  './manifest.webmanifest', './icon-192.png', './icon-512.png', './nextapp_logo.webp'];
+  './manifest.webmanifest', './icon-x-192.png', './icon-x-512.png', './nextapp_logo.webp'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(assets)));
 });
