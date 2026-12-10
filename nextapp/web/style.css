@@ -21,3 +21,7 @@ input{width:100%;min-width:0}
 #status{text-align:center;min-height:1.5em}
 .online{color:#167244}
 :focus-visible{outline:3px solid #6a4d9b;outline-offset:3px}
+
+.group-signature{display:grid;gap:3px;width:max-content;max-width:100%;margin:20px auto 0;padding:9px 22px 10px;text-align:center;background:#fff;border:1px solid #e7e2ec;border-radius:16px}
+.group-signature span{font-size:.72rem;color:#66606d}
+.group-signature strong{font-size:1rem;letter-spacing:.045em;color:#30204f}
