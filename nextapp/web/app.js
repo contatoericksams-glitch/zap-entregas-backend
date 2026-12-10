@@ -211,16 +211,34 @@ talk.onkeyup = event => {
 };
 window.addEventListener('blur', release);
 document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
+const installButton = get('install');
+const installHelp = get('install-help');
+const standalone = matchMedia('(display-mode: standalone)');
+function updateInstallButton() {
+  installButton.hidden = standalone.matches || navigator.standalone === true;
+}
+updateInstallButton();
+standalone.addEventListener('change', updateInstallButton);
 window.addEventListener('beforeinstallprompt', event => {
   event.preventDefault();
   installPrompt = event;
-  get('install').hidden = false;
 });
-get('install').onclick = async () => {
-  if (!installPrompt) return;
-  await installPrompt.prompt();
+window.addEventListener('appinstalled', () => {
   installPrompt = null;
-  get('install').hidden = true;
+  installButton.hidden = true;
+});
+installButton.onclick = async () => {
+  if (installPrompt) {
+    const prompt = installPrompt;
+    installPrompt = null;
+    try {
+      await prompt.prompt();
+      return;
+    } catch {
+      // Some browser contexts reject the native install prompt.
+    }
+  }
+  installHelp.showModal();
 };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(console.warn);
 connect();

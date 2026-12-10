@@ -25,3 +25,9 @@ input{width:100%;min-width:0}
 .group-signature{display:grid;gap:3px;width:max-content;max-width:100%;margin:20px auto 0;padding:9px 22px 10px;text-align:center;background:#fff;border:1px solid #e7e2ec;border-radius:16px}
 .group-signature span{font-size:.72rem;color:#66606d}
 .group-signature strong{font-size:1rem;letter-spacing:.045em;color:#30204f}
+
+#install-help{width:min(90vw,380px);padding:20px;border:1px solid #dcd8e0;border-radius:18px;color:#282331}
+#install-help::backdrop{background:#28233177}
+#install-help h2{margin-top:0;font-size:1.25rem}
+#install-help p{line-height:1.45}
+#install-help form{justify-content:flex-end;margin-bottom:0}

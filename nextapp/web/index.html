@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="./style.css">
 <title>Nextapp</title>
 <main>
-  <header><img src="./nextapp_logo.webp" alt="Nextapp" width="185"><button id="install" hidden>Instalar</button></header>
+  <header><img src="./nextapp_logo.webp" alt="Nextapp" width="185"><button id="install">Instalar</button></header>
   <section class="card identity"><div>Seu ID de rádio<strong id="id">—</strong></div><button id="share" disabled>Compartilhar</button></section>
   <form id="search" aria-label="Buscar contato">
     <input id="target" placeholder="Digite o ID de rádio" aria-label="ID de rádio" inputmode="numeric" pattern="[1-9][0-9]{4}" maxlength="5" required>
@@ -26,5 +26,12 @@
     <strong>Erick Sams</strong>
   </footer>
 </main>
+<dialog id="install-help" aria-labelledby="install-title">
+  <h2 id="install-title">Instalar o Nextapp</h2>
+  <p><strong>Android:</strong> abra o link no Chrome e toque em <strong>⋮ → Instalar app</strong> ou <strong>Adicionar à tela inicial</strong>.</p>
+  <p><strong>iPhone:</strong> abra o link no Safari e toque em <strong>Compartilhar → Adicionar à Tela de Início</strong>.</p>
+  <p>Se estiver no WhatsApp, use o menu para abrir no navegador. Você também pode copiar o link e colar no Chrome ou no Safari.</p>
+  <form method="dialog"><button autofocus>Fechar</button></form>
+</dialog>
 <script type="module" src="./app.js"></script>
 </html>
