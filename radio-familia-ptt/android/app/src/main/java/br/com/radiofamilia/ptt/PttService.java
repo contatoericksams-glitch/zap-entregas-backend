@@ -44,6 +44,42 @@ public class PttService extends Service {
     private volatile boolean[] roomOnline = new boolean[0];
     private String url, code, userName;
     private int retries = 0;
+    private SoundPool cues;
+    private final Set<Integer> readyCues = new CopyOnWriteArraySet<>();
+    private int cueStart, cueEnd, cueReceive, cueBusy, cueError;
+    private long lastErrorCue = -3000;
+    private volatile boolean receiveCuePending;
+    private volatile long receiveAfter;
+
+    private void initCues() {
+        AudioAttributes attrs = new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build();
+        cues = new SoundPool.Builder().setMaxStreams(2).setAudioAttributes(attrs).build();
+        cues.setOnLoadCompleteListener((pool,id,result) -> {
+            if(result==0) readyCues.add(id);
+        });
+        cueStart=cues.load(this,R.raw.ptt_start,1);
+        cueEnd=cues.load(this,R.raw.ptt_end,1);
+        cueReceive=cues.load(this,R.raw.ptt_receive,1);
+        cueBusy=cues.load(this,R.raw.ptt_busy,1);
+        cueError=cues.load(this,R.raw.ptt_error,1);
+    }
+    private synchronized boolean cue(int id) {
+        if(cues==null || !readyCues.contains(id)) return false;
+        return cues.play(id,0.65f,0.65f,1,0,1f)!=0;
+    }
+    private synchronized void errorCue() {
+        long now=SystemClock.elapsedRealtime();
+        if(now-lastErrorCue>=3000) { lastErrorCue=now; cue(cueError); }
+    }
+    private void setSpeaker(String next) {
+        if(next==null) { receiveCuePending=false; }
+        else if(!Objects.equals(speaker,next)) {
+            receiveCuePending=!next.equalsIgnoreCase(userName==null?"":userName);
+        }
+        speaker=next;
+    }
 
     private final Runnable heartbeat = new Runnable() {
         @Override public void run() {
@@ -55,6 +91,7 @@ public class PttService extends Service {
     };
     @Override public void onCreate() {
         super.onCreate();
+        initCues();
         http = new OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS)
                 .connectTimeout(15, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS).build();
         NotificationManager nm = (NotificationManager)getSystemService(NOTIFICATION_SERVICE);
@@ -129,7 +166,7 @@ public class PttService extends Service {
     }
     public void changeChannel(String id) {
         if(!connected || id==null || id.equals(selectedChannel))return;
-        held=false; stopRecording(); audio.clear();
+        held=false; stopRecording(); audio.clear(); receiveAfter=0; receiveCuePending=false;
         WebSocket ws=socket;
         if(ws!=null) {
             try {
@@ -164,6 +201,10 @@ public class PttService extends Service {
                 @Override public void onMessage(WebSocket ws, String json) { handle(json); }
                 @Override public void onMessage(WebSocket ws, ByteString data) {
                     if(connected && !talking) {
+                        if(receiveCuePending) {
+                            receiveCuePending=false;
+                            if(cue(cueReceive)) receiveAfter=SystemClock.elapsedRealtime()+172;
+                        }
                         byte[] pcm=data.toByteArray();
                         emitVoiceLevel(pcm,pcm.length);
                         if(!audio.offer(pcm)) { audio.poll(); audio.offer(pcm); }
@@ -213,7 +254,7 @@ public class PttService extends Service {
                 case "switched":
                     selectedChannel=p.optString("channel",selectedChannel);
                     speaker=null; roomNames=new String[0];roomOnline=new boolean[0];
-                    names=new String[0];audio.clear(); update("Canal alterado");
+                    names=new String[0];audio.clear(); receiveAfter=0; receiveCuePending=false; update("Canal alterado");
                     break;
                 case "room_state":
                     if(!selectedChannel.equals(p.optString("channel")))break;
@@ -231,31 +272,34 @@ public class PttService extends Service {
                         roomNames=all;roomOnline=online;
                         names=connectedNames.toArray(new String[0]);
                     }
-                    speaker=p.isNull("speaker") ? null : p.optString("speaker",null);
+                    setSpeaker(p.isNull("speaker") ? null : p.optString("speaker",null));
                     if(talking && speaker==null) stopRecording();
                     update(talking?"Transmitindo...":speaker==null?"Pronto para falar":speaker+" está falando");
                     break;
                 case "error":
+                    errorCue();
                     update(p.optString("message","Erro no canal"));
                     break;
                 case "granted":
                     if(held) startRecording(); else sendControl("release");
                     break;
                 case "speaker":
-                    speaker=p.isNull("name")?null:p.optString("name",null);
+                    setSpeaker(p.isNull("name")?null:p.optString("name",null));
                     if(speaker==null) {
-                        audio.clear();
                         if(talking) stopRecording();
                     }
                     update(talking?"Transmitindo...":speaker==null?"Pronto para falar":speaker+" está falando");
                     break;
                 case "busy":
+                    held=false;
+                    cue(cueBusy);
                     update(p.optString("name","Outra pessoa")+" está falando. Aguarde.");
                     break;
             }
         } catch(JSONException e) { Log.w("RadioFamilia","Pacote JSON inválido"); }
     }
     private void connectionEnded(String message, boolean fatal) {
+        if(!stopped && (connected || retries==0)) errorCue();
         connected=false; held=false; stopRecording(); stopPlaying();
         speaker=null; names=new String[0];roomNames=new String[0];roomOnline=new boolean[0];
         handler.removeCallbacks(heartbeat);
@@ -271,16 +315,20 @@ public class PttService extends Service {
         if(ws!=null) ws.send("{\"type\":\""+type+"\"}");
     }
     public void talkDown() {
-        if(!connected || talking) return;
+        if(!connected) { errorCue(); return; }
+        if(talking || held) return;
         held=true; sendControl("talk");
     }
     public void talkUp() {
+        boolean wasTalking=talking;
         held=false; stopRecording();
         if(connected) sendControl("release");
+        if(wasTalking) cue(cueEnd);
     }
     private synchronized void startRecording() {
         if(!connected || !held || recording.get() ||
                 checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) {
+            if(held && connected) errorCue();
             sendControl("release"); return;
         }
         try {
@@ -289,10 +337,14 @@ public class PttService extends Service {
             mic=new AudioRecord(MediaRecorder.AudioSource.MIC,16000,
                     AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(min,4096));
             if(mic.getState()!=AudioRecord.STATE_INITIALIZED) {
-                mic.release(); mic=null; update("Microfone indisponível"); sendControl("release"); return;
+                mic.release(); mic=null; errorCue(); update("Microfone indisponível"); sendControl("release"); return;
             }
             mic.startRecording();
-            recording.set(true); talking=true; update("Transmitindo...");
+            if(mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING) throw new IllegalStateException("Microfone indisponível");
+            recording.set(true); talking=true;
+            // Discard microphone frames during the local authorization chirp.
+            final long transmitAfter=SystemClock.elapsedRealtime()+(cue(cueStart)?215:0);
+            update("Transmitindo...");
             AudioRecord input=mic;
             recordThread=new Thread(() -> {
                 byte[] frame=new byte[640];
@@ -301,7 +353,7 @@ public class PttService extends Service {
                     try { n=input.read(frame,0,frame.length); }
                     catch(Exception e) { break; }
                     WebSocket ws=socket;
-                    if(n>0 && recording.get() && ws!=null) {
+                    if(n>0 && recording.get() && ws!=null && SystemClock.elapsedRealtime()>=transmitAfter) {
                         emitVoiceLevel(frame,n);
                         ws.send(ByteString.of(Arrays.copyOf(frame,n)));
                     }
@@ -309,7 +361,7 @@ public class PttService extends Service {
             },"radio-microfone");
             recordThread.start();
         } catch(Exception e) {
-            recording.set(false); talking=false; update("Erro ao iniciar microfone");
+            stopRecording(); errorCue(); update("Erro ao iniciar microfone");
             sendControl("release");
         }
     }
@@ -355,7 +407,11 @@ public class PttService extends Service {
                 while(playing) {
                     try {
                         byte[] frame=audio.poll(200,TimeUnit.MILLISECONDS);
-                        if(frame!=null && playing) output.write(frame,0,frame.length);
+                        if(frame!=null && playing) {
+                            long delay=receiveAfter-SystemClock.elapsedRealtime();
+                            if(delay>0) Thread.sleep(delay);
+                            if(playing) output.write(frame,0,frame.length);
+                        }
                     } catch(InterruptedException e) { break; }
                     catch(Exception e) { break; }
                 }
@@ -364,7 +420,7 @@ public class PttService extends Service {
         } catch(Exception e) { update("Falha no alto-falante"); }
     }
     private synchronized void stopPlaying() {
-        playing=false; audio.clear();
+        playing=false; audio.clear(); receiveAfter=0; receiveCuePending=false;
         if(playThread!=null) playThread.interrupt();
         playThread=null;
         AudioTrack old=track; track=null;
@@ -384,6 +440,10 @@ public class PttService extends Service {
         disconnect();
         http.dispatcher().executorService().shutdown();
         http.connectionPool().evictAll();
+        synchronized(this) {
+            if(cues!=null) { cues.release(); cues=null; }
+            readyCues.clear();
+        }
         super.onDestroy();
     }
 }
