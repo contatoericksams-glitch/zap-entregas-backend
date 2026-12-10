@@ -71,3 +71,14 @@ h3 { margin-bottom: 9px; font-size: 1.17rem; letter-spacing: -.025em; }
   .steps { grid-template-columns: 1fr; }
   .compat-inner { align-items: flex-start; flex-direction: column; }
 }
+
+.use, .faq { padding: clamp(48px, 7vw, 88px) 0; }
+.use { border-top: 1px solid #2c2b34; }
+.section-intro { max-width: 40rem; margin-top: 16px; color: var(--muted); line-height: 1.6; }
+.uses li { background: transparent; border-top-color: #34343e; }
+.questions { max-width: 770px; margin-top: 24px; border-top: 1px solid #34343e; }
+.questions details { border-bottom: 1px solid #34343e; }
+.questions summary { padding: 16px 4px; font-weight: 690; cursor: pointer; }
+.questions summary::marker { color: var(--orange); }
+.questions summary:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+.questions p { max-width: 65ch; padding: 0 4px 17px 21px; color: var(--muted); line-height: 1.6; }
