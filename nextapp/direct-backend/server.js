@@ -1,0 +1,204 @@
+'use strict';
+
+const { createServer } = require('node:http');
+const { createHash } = require('node:crypto');
+const { WebSocket, WebSocketServer } = require('ws');
+const { openStorage } = require('./storage');
+let storage;
+
+const peers = new Map();
+const limits = new Map();
+const server = createServer((request, response) => {
+  const health = request.url === '/health';
+  response.writeHead(health ? 200 : 404, { 'Content-Type': 'application/json' });
+  response.end(JSON.stringify(health ? { ok: true } : { error: 'not_found' }));
+});
+const radio = new WebSocketServer({ server, path: '/radio', maxPayload: 8192 });
+
+function send(peer, message) {
+  if (peer.readyState === WebSocket.OPEN) peer.send(JSON.stringify(message));
+}
+
+function presence(peer) {
+  return { id: peer.id, name: peer.name, online: peers.has(peer.id) };
+}
+
+function publishPresence(changed) {
+  for (const peer of peers.values()) {
+    if (peer.selected === changed.id) send(peer, { type: 'contact', ...presence(changed) });
+  }
+}
+
+function finish(burst) {
+  if (!burst) return;
+  const { sender, receiver, timer } = burst;
+  clearTimeout(timer);
+  sender.burst = receiver.burst = null;
+  send(sender, { type: 'speaker', name: null });
+  send(receiver, { type: 'speaker', name: null });
+}
+
+async function register(peer, message) {
+  if (typeof message.key !== 'string' || !/^[a-f0-9]{64}$/.test(message.key)) {
+    peer.close(4003, 'Invalid credential');
+    return;
+  }
+  const credential = createHash('sha256').update(message.key).digest('hex');
+  let record = await storage.byCredential(credential);
+  if (!record) {
+    let attempts = limits.get(peer.address);
+    if (!attempts) limits.set(peer.address, attempts = { expires: Date.now() + 600000, count: 0 });
+    if (attempts.count++ >= 40) {
+      peer.close(4003, 'Registration limit');
+      return;
+    }
+    const name = String(message.name || '').trim().slice(0, 28);
+    record = await storage.create(credential, name);
+    if (!record) {
+      peer.close(4003, 'No IDs available');
+      return;
+    }
+  }
+  if (peer.readyState !== WebSocket.OPEN) return;
+  const previous = peers.get(record.id);
+  if (previous) {
+    finish(previous.burst);
+    previous.close(4003, 'Session replaced');
+  }
+  peer.id = record.id;
+  peer.name = record.name;
+  peers.set(peer.id, peer);
+  clearTimeout(peer.deadline);
+  send(peer, { type: 'joined', ...record });
+  publishPresence(peer);
+}
+
+function transmit(peer, sequence) {
+  const receiver = peers.get(peer.selected);
+  if (!receiver) {
+    send(peer, { type: 'unavailable', sequence });
+    return;
+  }
+  if (peer.burst || receiver.burst) {
+    send(peer, { type: 'busy', sequence });
+    return;
+  }
+  const burst = { sender: peer, receiver, timer: setTimeout(() => finish(burst), 60000) };
+  peer.burst = receiver.burst = burst;
+  receiver.selected = peer.id;
+  send(receiver, { type: 'contact', ...presence(peer) });
+  send(receiver, { type: 'speaker', name: peer.name, incoming: true });
+  send(peer, { type: 'granted', sequence });
+}
+
+radio.on('connection', (peer, request) => {
+  peer.address = request.socket.remoteAddress;
+  if (process.env.NEXTAPP_TRUST_PROXY === '1' && request.headers['x-forwarded-for']) {
+    const forwarded = request.headers['x-forwarded-for'].split(',').map(value => value.trim());
+    peer.address = forwarded[forwarded.length - 1];
+  }
+  peer.deadline = setTimeout(() => peer.close(4003, 'Handshake timeout'), 8000);
+  peer.alive = true;
+  peer.on('pong', () => { peer.alive = true; });
+  peer.on('error', () => peer.terminate());
+  peer.on('close', () => {
+    clearTimeout(peer.deadline);
+    finish(peer.burst);
+    if (peers.get(peer.id) === peer) {
+      peers.delete(peer.id);
+      publishPresence(peer);
+    }
+  });
+  let controls = Promise.resolve();
+  peer.on('message', (data, isAudio) => {
+    if (isAudio) {
+      const burst = peer.burst;
+      if (burst?.sender === peer && data.length <= 2048 &&
+          burst.receiver.readyState === WebSocket.OPEN && burst.receiver.bufferedAmount < 131072) {
+        burst.receiver.send(data, { binary: true });
+      }
+      return;
+    }
+    controls = controls.then(async () => {
+      if (peer.readyState !== WebSocket.OPEN) return;
+      let message;
+      try { message = JSON.parse(data); } catch { return; }
+      if (!message || typeof message !== 'object') return;
+      if (!peer.id) {
+        if (message.type === 'join') await register(peer, message);
+        return;
+      }
+      if (peer.readyState !== WebSocket.OPEN || peers.get(peer.id) !== peer) return;
+      switch (message.type) {
+        case 'lookup': {
+          const now = Date.now();
+          if (!peer.lookupWindow || now - peer.lookupWindow > 60000) {
+            peer.lookupWindow = now;
+            peer.lookups = 0;
+          }
+          if (++peer.lookups > 25) {
+            send(peer, { type: 'lookup_limited', request: message.request });
+            break;
+          }
+          if (peer.burst) {
+            send(peer, { type: 'lookup_limited', request: message.request });
+            break;
+          }
+          if (!Number.isInteger(message.id) || message.id === peer.id) break;
+          const known = await storage.byId(message.id);
+          if (peer.readyState !== WebSocket.OPEN || peers.get(peer.id) !== peer) break;
+          if (peer.burst) {
+            send(peer, { type: 'lookup_limited', request: message.request });
+            break;
+          }
+          const target = known ? { ...known, online: peers.has(known.id) } : { id: message.id, missing: true };
+          peer.selected = target.missing ? null : target.id;
+          send(peer, { type: 'contact', ...target, request: message.request });
+          break;
+        }
+        case 'rename': {
+          const name = String(message.name || '').trim().slice(0, 28);
+          if (!name) break;
+          await storage.rename(peer.id, name);
+          if (peers.get(peer.id) !== peer) break;
+          peer.name = name;
+          send(peer, { type: 'joined', id: peer.id, name });
+          publishPresence(peer);
+          break;
+        }
+        case 'talk':
+          if (Number.isSafeInteger(message.sequence) && message.target === peer.selected) {
+            transmit(peer, message.sequence);
+          } else {
+            send(peer, { type: 'unavailable', sequence: message.sequence });
+          }
+          break;
+        case 'release':
+          if (peer.burst?.sender === peer) finish(peer.burst);
+          break;
+      }
+    }).catch(() => {
+      console.error('Radio control failed');
+      peer.close(1011, 'Service unavailable');
+    });
+  });
+});
+
+setInterval(() => {
+  for (const peer of radio.clients) {
+    if (!peer.alive) peer.terminate();
+    else {
+      peer.alive = false;
+      peer.ping();
+    }
+  }
+  for (const [address, limit] of limits) if (limit.expires <= Date.now()) limits.delete(address);
+}, 30000).unref();
+
+openStorage().then(database => {
+  storage = database;
+  server.listen(Number(process.env.PORT || 3000), '0.0.0.0');
+}).catch(() => {
+  console.error('Could not start the radio database');
+  process.exitCode = 1;
+});

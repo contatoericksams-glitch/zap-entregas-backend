@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: nextapp-homologacao
+    runtime: node
+    plan: free
+    region: oregon
+    rootDir: nextapp/direct-backend
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: NODE_VERSION
+        value: 22.16.0
+      - key: NEXTAPP_TRUST_PROXY
+        value: "1"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: nextapp-homologacao-db
+          property: connectionString
+
+databases:
+  - name: nextapp-homologacao-db
+    plan: free
+    region: oregon
+    postgresMajorVersion: "16"
+    ipAllowList: []

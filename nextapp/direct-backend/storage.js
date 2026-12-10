@@ -1,0 +1,56 @@
+'use strict';
+
+const { randomInt } = require('node:crypto');
+const schema = `
+  CREATE TABLE IF NOT EXISTS radio (
+    id INTEGER PRIMARY KEY CHECK (id BETWEEN 10000 AND 99999),
+    credential TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL
+  )
+`;
+
+async function openStorage() {
+  const url = process.env.DATABASE_URL;
+  let byId, byCredential, insert, rename;
+  if (url) {
+    const { Pool } = require('pg');
+    const pool = new Pool({ connectionString: url, max: 5, connectionTimeoutMillis: 5000 });
+    await pool.query(schema);
+    pool.on('error', () => console.error('Database connection lost'));
+    byId = async id => (await pool.query('SELECT id, name FROM radio WHERE id = $1', [id])).rows[0];
+    byCredential = async key => (await pool.query(
+      'SELECT id, name FROM radio WHERE credential = $1', [key])).rows[0];
+    insert = async (id, key, name) => (await pool.query(
+      'INSERT INTO radio VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [id, key, name])).rowCount;
+    rename = (id, name) => pool.query('UPDATE radio SET name = $2 WHERE id = $1', [id, name]);
+  } else {
+    const { DatabaseSync } = require('node:sqlite');
+    const database = new DatabaseSync(process.env.NEXTAPP_DB || 'nextapp.sqlite');
+    database.exec(schema);
+    const findId = database.prepare('SELECT id, name FROM radio WHERE id = ?');
+    const findCredential = database.prepare('SELECT id, name FROM radio WHERE credential = ?');
+    const create = database.prepare('INSERT OR IGNORE INTO radio VALUES (?, ?, ?)');
+    const update = database.prepare('UPDATE radio SET name = ? WHERE id = ?');
+    byId = id => findId.get(id);
+    byCredential = key => findCredential.get(key);
+    insert = (id, key, name) => create.run(id, key, name).changes;
+    rename = (id, name) => update.run(name, id);
+  }
+  return {
+    byId,
+    byCredential,
+    rename,
+    async create(key, name) {
+      for (let attempt = 0; attempt < 200; attempt++) {
+        const id = randomInt(10000, 100000);
+        const label = name || ('Rádio ' + id);
+        if (await insert(id, key, label)) return { id, name: label };
+        const existing = await byCredential(key);
+        if (existing) return existing;
+      }
+      return null;
+    }
+  };
+}
+
+module.exports = { openStorage };
