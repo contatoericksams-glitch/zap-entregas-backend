@@ -1,9 +1,17 @@
 'use strict';
 function createRadio(callback){
- let ws, stopped=true, retry, ctx, next=0, srcs=new Set(), mic, work, releasing=false, pending=false, seq=0, granted=false, selected=null, tuneRequest=null, active=null, audioEnabled=false, speaking=false, muted=false, incomingTimeout, buttonConfig=null, holdTimer;
+ let ws, stopped=true, retry, ctx, audioRequested=false, next=0, srcs=new Set(), mic, work, releasing=false, pending=false, seq=0, granted=false, selected=null, tuneRequest=null, active=null, audioEnabled=false, speaking=false, muted=false, incomingTimeout, buttonConfig=null, holdTimer;
  const state={connected:false,channel:null,count:0,phase:'Desconectado',audio:false,speaker:null,muted:false};
  const report=()=>callback(state);
  const send=m=>{if(ws?.readyState===WebSocket.OPEN)ws.send(JSON.stringify(m));};
+ const syncAudio=()=>{
+   const enabled=audioEnabled&&ctx?.state==='running';
+   if(!enabled)state.audio=false;
+   send({type:'arm',enabled});report();
+ };
+ const resumeAudio=()=>{
+   if(!stopped&&audioRequested&&!document.hidden&&ctx?.state!=='running')void enable().catch(()=>{});
+ };
  const resetPlayback=()=>{for(const s of srcs)try{s.stop();}catch{}srcs.clear();next=0;};
  const hideIncoming=()=>{clearTimeout(incomingTimeout);document.getElementById('incoming').hidden=true;document.getElementById('incoming').replaceChildren();};
  const stopMic=()=>{mic?.getTracks().forEach(t=>t.stop());mic=null;try{work?.disconnect();}catch{}work=null;};
@@ -31,14 +39,16 @@ function createRadio(callback){
    next=Math.max(ctx.currentTime+.045,next);src.start(next);next+=buf.duration;srcs.add(src);src.onended=()=>srcs.delete(src);
  }
  function connect(){
-   if(stopped)return;
+   if(stopped||[WebSocket.OPEN,WebSocket.CONNECTING].includes(ws?.readyState))return;
    const scheme=location.protocol==='https:'?'wss:':'ws:';
-   ws=new WebSocket(scheme+'//'+location.host+'/v11/radio');ws.binaryType='arraybuffer';
-   ws.onmessage=async e=>{
+   const socket=ws=new WebSocket(scheme+'//'+location.host+'/v11/radio');socket.binaryType='arraybuffer';
+   socket.onmessage=async e=>{
+     if(socket!==ws||stopped)return;
      if(typeof e.data!=='string'){playback(e.data);return;}
      let m;try{m=JSON.parse(e.data);}catch{return;}
      switch(m.type){
-       case 'connected':state.connected=true;state.phase='Conectado';send({type:'arm',enabled:audioEnabled});if(selected)send({type:'tune',channel:selected});break;
+       case 'connected':state.connected=true;state.phase='Conectado';syncAudio();if(selected)send({type:'tune',channel:selected});break;
+       case 'armed':state.audio=m.enabled===true&&audioEnabled&&ctx?.state==='running';break;
        case 'update':callback(state,true);return;
        case 'tuned':selected=m.channel;tuneRequest=null;state.channel=m.channel;state.count=m.count;state.phase='Frequência sintonizada';state.muted=false;muted=false;break;
        case 'count':state.count=m.count;break;
@@ -67,15 +77,20 @@ function createRadio(callback){
      }
      report();
    };
-   ws.onclose=e=>{
-     state.connected=false;state.channel=null;state.count=0;state.speaker=null;state.phase='Desconectado';granted=false;pending=false;hideIncoming();stopMic();clearTimeout(holdTimer);report();
+   socket.onclose=e=>{
+     if(socket!==ws)return;
+     state.connected=false;state.audio=false;state.channel=null;state.count=0;state.speaker=null;state.phase='Desconectado';granted=false;pending=false;hideIncoming();stopMic();clearTimeout(holdTimer);report();
      if(!stopped&&e.code!==4001)retry=setTimeout(connect,2500);else if(e.code===4001)callback(state,true);
    };
  }
  async function enable(){
-   await getContext();
-   audioEnabled=ctx.state==='running';state.audio=audioEnabled;send({type:'arm',enabled:audioEnabled});report();
-   ctx.onstatechange=()=>{const available=audioEnabled&&ctx.state==='running';state.audio=available;send({type:'arm',enabled:available});report();};
+   audioRequested=true;
+   const activating=getContext(), context=ctx;
+   await activating;
+   if(stopped||ctx!==context)return;
+   audioEnabled=true;
+   context.onstatechange=syncAudio;
+   syncAudio();
  }
  async function start(config){
    if(pending||granted||!state.connected||!config || (!config.target&&!config.channel))return;
@@ -103,12 +118,17 @@ function createRadio(callback){
    releasing=true;pending=false;granted=false;clearTimeout(holdTimer);stopMic();send({type:'release',sequence:seq});
    state.phase=state.channel?'Frequência sintonizada':state.connected?'Conectado':'Desconectado';report();
  }
- window.addEventListener('blur',release);document.addEventListener('visibilitychange',()=>{if(document.hidden)release();});
+ const restore=()=>{if(stopped||document.hidden)return;clearTimeout(retry);connect();resumeAudio();};
+ window.addEventListener('blur',release);
+ window.addEventListener('focus',restore);window.addEventListener('online',restore);
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)release();else restore();});
+ // On returning to the app, the browser may only unlock audio on another user interaction.
+ document.addEventListener('click',e=>{if(e.isTrusted&&e.target?.id!=='arm')resumeAudio();},true);
  document.addEventListener('keydown',e=>{if(e.code==='F8'&&buttonConfig){e.preventDefault();if(!e.repeat)start(buttonConfig());}});
  document.addEventListener('keyup',e=>{if(e.code==='F8'&&buttonConfig){e.preventDefault();release();}});
  return {
    state,connect:()=>{if(stopped){stopped=false;connect();}},
-   stop:()=>{stopped=true;clearTimeout(retry);release();hideIncoming();ws?.close();selected=null;muted=false;audioEnabled=false;state.audio=false;ctx?.close().catch(()=>{});ctx=null;active=null;},
+   stop:()=>{stopped=true;clearTimeout(retry);release();hideIncoming();ws?.close();ws=null;state.connected=false;state.channel=null;state.count=0;state.speaker=null;state.phase='Desconectado';selected=null;muted=false;audioRequested=false;audioEnabled=false;state.audio=false;ctx?.close().catch(()=>{});ctx=null;active=null;},
    enable,release,
    tune:id=>{if(state.connected){tuneRequest=id;send({type:'tune',channel:id});}},
    leave:()=>{const wasTuning=!!(selected||tuneRequest||state.channel);selected=null;tuneRequest=null;if(wasTuning)send({type:'leave'});},

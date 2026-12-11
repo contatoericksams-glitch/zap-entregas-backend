@@ -1,5 +1,6 @@
 # Mudanças
 ## V1.1
+- Rádio individual distingue aparelho desconectado, conectado sem áudio e em frequência. Ao voltar ao app, tenta recuperar conexão e áudio autorizado; o botão só confirma após resposta do servidor.
 - Rádio individual não pede sintonia e mostra a ativação de áudio antes do PTT.
 - Seletor de recepção do rádio confirma o modo gravado no servidor e evita seleção de texto no celular.
 - Cadastro em homologação só com nome e senha, quando o modo de testes é ativado. Contas de teste não autenticam na versão oficial.

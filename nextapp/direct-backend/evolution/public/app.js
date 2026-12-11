@@ -114,7 +114,7 @@ function updateRadio(){
  const live=s.phase==='Transmitindo'||s.phase==='Recebendo';
  $('wave').classList.toggle('live',live);$('ptt').classList.toggle('live',live);
  $('ptt').disabled=!s.connected||(view==='group'?s.channel!==channelId:!person());
- $('arm').textContent=s.audio?'Áudio ativado':'Ativar áudio';$('arm').disabled=s.audio||!s.connected;
+ $('arm').textContent=s.audio?'Áudio ativado neste celular':'Ativar áudio';$('arm').disabled=s.audio||!s.connected;
  if($('tune')){$('tune').textContent=s.channel===channelId?'Sair da frequência':'Sintonizar';$('tune').disabled=!s.connected;}
  if($('mute')){$('mute').textContent=s.muted?'Reativar som':'Silenciar';$('mute').disabled=s.channel!==channelId;}
 }

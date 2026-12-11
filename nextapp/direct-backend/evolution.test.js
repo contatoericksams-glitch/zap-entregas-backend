@@ -89,9 +89,22 @@ test('V1.1: contas, sessões, contatos, conversas, arquivos, canais, PTT e PWA',
    const wait=async kind=>{for(let i=0;i<120;i++){const idx=received.findIndex(x=>x.type===kind);if(idx>=0)return received.splice(idx,1)[0];await sleep(20);}assert.fail('Missing '+kind+': '+JSON.stringify(received));};
    await once(ws,'open');await wait('connected');
    const send=(type,p={})=>ws.send(JSON.stringify({type,...p}));
-   send('arm',{enabled:true});return {ws,received,pcm,wait,send};
+   send('arm',{enabled:true});assert.equal((await wait('armed')).enabled,true);return {ws,received,pcm,wait,send};
  }
- const aa=await socket(a), bb=await socket(b), cc=await socket(c), aaa=await socket(a2);
+ const aa=await socket(a), cc=await socket(c), aaa=await socket(a2);
+ let bb;
+ const assertRadioReason=async (sequence,pattern)=>{
+   await sleep(265);
+   aa.send('talk',{target:b.id,sequence});
+   const m=await aa.wait('radio-error');
+   assert.equal(m.sequence,sequence);assert.match(m.reason,pattern);
+ };
+ await assertRadioReason(10,/desconectado/);
+ bb=await socket(b);
+ bb.send('arm',{enabled:false});assert.equal((await bb.wait('armed')).enabled,false);
+ await assertRadioReason(11,/Ativar áudio/);
+ bb.send('arm',{enabled:true});assert.equal((await bb.wait('armed')).enabled,true);
+ await sleep(265);
  const sample=Buffer.alloc(640,63);
  aa.send('talk',{target:b.id,sequence:1});await aa.wait('waiting');
  const first=await bb.wait('incoming');assert.equal(first.mode,'reserved');
@@ -109,6 +122,9 @@ test('V1.1: contas, sessões, contatos, conversas, arquivos, canais, PTT e PWA',
  const group=(await op('channel-create',{name:'Equipe de verificação',private:true},a)).id;
  cc.send('tune',{channel:group});await cc.wait('radio-error');
  for(const person of [b,c])await op('channel-action',{channel:group,action:'invite',target:person.id},a);
+ bb.send('tune',{channel:group});await bb.wait('tuned');
+ await assertRadioReason(12,/Contato em uma frequência/);
+ bb.send('leave');await bb.wait('left');
  for(const p of [aa,bb,cc]){p.send('tune',{channel:group});await p.wait('tuned');}
  const caption=(await op('channels',{},a)).channels.find(x=>x.id===group);assert.equal(caption.count,3);
  await sleep(250);aa.send('talk',{channel:group,sequence:3});await aa.wait('granted');
@@ -152,6 +168,14 @@ test('V1.1: contas, sessões, contatos, conversas, arquivos, canais, PTT e PWA',
      assert.equal(await pa.evaluate(()=>document.documentElement.scrollWidth),393);
      assert.equal(await pb.locator('.workspace').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),2);
      assert.equal((await pa.evaluate(async()=>await (await navigator.serviceWorker.ready).scope)),base);
+     // The button refers to this device, not to the selected contact.
+     await pa.getByRole('button',{name:'Rádio',exact:true}).last().click();
+     await pa.getByRole('button',{name:'Ativar áudio',exact:true}).click();
+     await pa.getByRole('button',{name:'Áudio ativado neste celular',exact:true}).waitFor();
+     await pb.getByRole('button',{name:'Rádio',exact:true}).last().click();
+     assert.equal(await pb.getByRole('button',{name:'Ativar áudio',exact:true}).count(),1);
+     await pb.getByRole('button',{name:'Ativar áudio',exact:true}).click();
+     await pb.getByRole('button',{name:'Áudio ativado neste celular',exact:true}).waitFor();
      const cdp=await mobile.newCDPSession(pa);const manifest=await cdp.send('Page.getAppManifest');assert.equal(manifest.errors.filter(x=>x.critical).length,0);
      if(process.env.NEXTAPP_TEST_SCREENSHOTS){
        await pa.screenshot({path:process.env.NEXTAPP_TEST_SCREENSHOTS+'/nextapp-mobile.png'});
