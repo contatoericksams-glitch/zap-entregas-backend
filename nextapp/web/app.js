@@ -67,6 +67,7 @@ function connect() {
   socket.binaryType = 'arraybuffer';
   socket.onopen = () => send('join', {key, name:'Nextapp Web'});
   socket.onclose = event => {
+    finishAccount('Conexão interrompida. Tente novamente.');
     release();
     joined = receiving = false;
     target = null;
@@ -82,7 +83,14 @@ function connect() {
     if (data instanceof ArrayBuffer) return playback(data);
     const message = JSON.parse(data);
     switch (message.type) {
+      case 'account':
+        receiveAccount(message);
+        break;
       case 'joined':
+        if (id !== message.id) {
+          target = null;
+          get('contact').hidden = true;
+        }
         id = message.id;
         joined = true;
         get('id').textContent = id;
@@ -239,6 +247,67 @@ installButton.onclick = async () => {
     }
   }
   installHelp.showModal();
+};
+const accountDialog = get('account-dialog');
+const accountForm = get('account-form');
+const accountAction = get('account-action');
+const accountSubmit = get('account-submit');
+let accountTimer;
+
+function finishAccount(message) {
+  if (!accountTimer) return;
+  clearTimeout(accountTimer);
+  accountTimer = undefined;
+  accountSubmit.disabled = accountAction.disabled = false;
+  get('account-status').textContent = message;
+}
+
+function receiveAccount({ action, ok, error }) {
+  const success = {
+    login: 'Sessão iniciada.',
+    register: 'Se o cadastro estiver disponível, o código será enviado ao e-mail informado.',
+    recover: 'Se houver uma conta com esse e-mail, o código será enviado.',
+    verify: 'E-mail confirmado. Você já pode entrar com seu NEXT ID.',
+    reset: 'Senha atualizada. Entre com seu NEXT ID.'
+  };
+  const failure = {
+    login: 'Confira o NEXT ID e a senha.',
+    register: 'Confira o e-mail e use uma senha de pelo menos 12 caracteres.',
+    recover: 'Confira o endereço de e-mail.',
+    verify: 'Código inválido ou expirado.',
+    reset: 'Confira o código e use uma senha de pelo menos 12 caracteres.'
+  };
+  finishAccount(ok ? success[action] : ({
+    unavailable: 'Cadastro e recuperação estão indisponíveis agora.',
+    rate_limit: 'Aguarde um minuto e tente novamente.'
+  }[error] || failure[action]));
+}
+
+accountAction.onchange = () => {
+  for (const label of accountForm.querySelectorAll('[data-actions]')) {
+    label.hidden = !label.dataset.actions.split(' ').includes(accountAction.value);
+    label.querySelector('input').disabled = label.hidden;
+  }
+  accountForm.elements.password.autocomplete =
+    accountAction.value === 'login' ? 'current-password' : 'new-password';
+  get('account-status').textContent = '';
+};
+get('open-account').onclick = () => accountDialog.showModal();
+accountForm.onsubmit = event => {
+  event.preventDefault();
+  if (accountTimer) return;
+  if (!joined || held || receiving || socket.readyState !== WebSocket.OPEN) {
+    get('account-status').textContent = 'Aguarde o rádio ficar disponível.';
+    return;
+  }
+  const data = Object.fromEntries(new FormData(accountForm));
+  if (data.id) data.id = Number(data.id);
+  accountForm.elements.password.value = '';
+  accountForm.elements.token.value = '';
+  get('account-status').textContent = 'Aguarde…';
+  accountSubmit.disabled = accountAction.disabled = true;
+  accountTimer = setTimeout(() => finishAccount('Sem resposta do servidor. Tente novamente.'), 15000);
+  send('account', data);
 };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(console.warn);
 connect();
