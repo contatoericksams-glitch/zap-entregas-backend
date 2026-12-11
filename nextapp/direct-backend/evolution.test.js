@@ -36,6 +36,13 @@ test('V1.1: contas, sessões, contatos, conversas, arquivos, canais, PTT e PWA',
    assert.equal(login.status,200);
    const cookie=login.headers.get('set-cookie').split(';')[0];
    assert.equal((await op('state',{},{cookie})).profile.id,id);
+   assert.equal((await op('profile',{mode:'direct'},{cookie})).profile.mode,'direct');
+   const nextLogin=await raw('login',{id,password:pass});
+   assert.equal(nextLogin.status,200);
+   const nextCookie=nextLogin.headers.get('set-cookie').split(';')[0];
+   assert.equal((await op('state',{},{cookie:nextCookie})).profile.mode,'direct');
+   assert.equal((await op('profile',{mode:'reserved'},{cookie:nextCookie})).profile.mode,'reserved');
+   assert.equal((await op('state',{},{cookie})).profile.mode,'reserved');
    await op('logout',{},{cookie});
    await op('state',{},{cookie},401);
    return;

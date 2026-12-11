@@ -4,7 +4,7 @@ const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const fmt=t=>new Date(Number(t)).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'});
 const tabs=[['chat','Conversas','Conversas'],['users','Contatos','Contatos'],['radio','Rádio','Rádio'],['folder','Arquivos Rápidos','Arquivos'],['user','Perfil','Perfil']];
 let data=null,authForm='login',newId='',tab='chat',view='individual',userId=0,channelId='',mobileDetail=false,channels=[],files=[],messages=[],draft='',search='',page=0,refreshTimer,noticeTimer,installEvent,refSequence=0,unread=false,historyBefore=null;
-let recording,recStream,recTimer,voiceDraft=null,transfer,inviteRequired=false,openTest=false;
+let recording,recStream,recTimer,voiceDraft=null,transfer,inviteRequired=false,openTest=false,modeSaving=false;
 const radio=createRadio((s,update)=>{updateRadio();if(update){unread=true;badge();scheduleRefresh();}});
 const badge=()=>{$('notifications').classList.toggle('unread',unread);};
 const avatar=(p,cls='avatar')=>'<span class="'+cls+'">'+(p?.photo?'<img src="'+esc(p.photo)+'" alt="">':esc(p?.name?.slice(0,2).toUpperCase()||'NX'))+'</span>';
@@ -72,7 +72,7 @@ function render(){
    right='<div class="panel"><h2>Enviar arquivo</h2><p class="muted">O arquivo fica acessível só para você e o destinatário, até vencer. Limite de 2 MB por arquivo.</p><form data-form="file-send">'+nextId()+'<label>Expiração<select name="hours"><option value="24">24 horas</option><option value="1">1 hora</option><option value="72">72 horas</option></select></label><label>Arquivo<input name="file" type="file" required></label><button class="orange">Enviar arquivo</button> '+action('Cancelar envio','cancel-upload','class="light" id="cancelUpload" hidden')+'<progress id="fileProgress" class="progress" max="100" value="0" hidden></progress></form><p class="muted">Cópias já baixadas não podem ser apagadas pelo NEXTAPP.</p></div>';
  }else{
    left=heading('Meu perfil')+'<div class="panel profile">'+avatar(me,'profilepic')+'<h2>'+esc(me.name)+'</h2><p class="muted">NEXT ID '+me.id+'</p><p class="wrap">'+esc(me.bio)+'</p>'+action('Compartilhar ID','share','class="orange"')+'</div><form class="panel" data-form="profile"><h2>Editar perfil</h2>'+field('Nome','name','maxlength="28" required value="'+esc(me.name)+'"')+field('Frase','bio','maxlength="100" value="'+esc(me.bio)+'"')+'<label>Foto JPG, PNG ou WebP (até 110 KB)<input name="photo" type="file" accept="image/jpeg,image/png,image/webp"></label><button>Salvar perfil</button> '+(me.photo?action('Remover foto','remove-photo','class="light"'):'')+'</form>';
-   right='<div class="panel"><h2>Meu status</h2><p class="muted">Visível aos seus contatos por até 12 horas.</p>'+(me.status?'<p class="wrap">'+esc(me.status)+'</p><small>Até '+fmt(me.statusUntil)+'</small>':'')+'<form data-form="status">'+field('O que está acontecendo?','status','maxlength="140" required')+'<button class="orange">Publicar status</button> '+(me.status?action('Apagar status','remove-status','class="light"'):'')+'</form></div><div class="panel"><h2>Recepção de rádio</h2><div class="mode">'+action('Direto','direct',me.mode==='direct'?'class="active" aria-pressed="true"':'aria-pressed="false"')+action('Reservado','reserved',me.mode==='reserved'?'class="active" aria-pressed="true"':'aria-pressed="false"')+'</div><p class="muted">'+(me.mode==='direct'?'Quatro bipes, depois a voz.':'Quatro bipes, depois você escolhe se vai ouvir.')+' Requer áudio ativado e NEXTAPP aberto.</p></div><div class="panel"><h2>Conta e privacidade</h2><p class="muted">Seu e-mail não aparece no perfil. O rádio individual só chama quem adicionou você de volta.</p>'+action('Sair da conta','logout','class="light"')+'</div>';
+   right='<div class="panel"><h2>Meu status</h2><p class="muted">Visível aos seus contatos por até 12 horas.</p>'+(me.status?'<p class="wrap">'+esc(me.status)+'</p><small>Até '+fmt(me.statusUntil)+'</small>':'')+'<form data-form="status">'+field('O que está acontecendo?','status','maxlength="140" required')+'<button class="orange">Publicar status</button> '+(me.status?action('Apagar status','remove-status','class="light"'):'')+'</form></div><div class="panel"><h2>Recepção de rádio</h2><div class="mode" id="receiveMode" role="group" aria-label="Modo de recepção">'+action('Direto','direct',me.mode==='direct'?'class="active" aria-pressed="true"':'aria-pressed="false"')+action('Reservado','reserved',me.mode==='reserved'?'class="active" aria-pressed="true"':'aria-pressed="false"')+'</div><p class="muted" id="receiveHint">'+(me.mode==='direct'?'Quatro bipes, depois a voz.':'Quatro bipes, depois você escolhe se vai ouvir.')+' Requer áudio ativado e NEXTAPP aberto.</p><p class="notice" id="receiveResult" role="status" aria-live="polite" hidden></p></div><div class="panel"><h2>Conta e privacidade</h2><p class="muted">Seu e-mail não aparece no perfil. O rádio individual só chama quem adicionou você de volta.</p>'+action('Sair da conta','logout','class="light"')+'</div>';
  }
  W.className='workspace'+(tab==='chat'&&p&&mobileDetail?' mobile-chat':'');W.dataset.tab=tab;W.innerHTML=pane(left,right);W.setAttribute('aria-busy','false');
  radio.bind($('ptt'),()=>view==='group'&&mode.channel===channelId?{channel:channelId}:view==='individual'&&p?{target:p.id}:null);
@@ -135,7 +135,7 @@ async function refresh(redraw=false){
    data=r;
    if(tab==='folder'){files=(await api('files')).files;if($('fileList'))$('fileList').innerHTML=fileRows();}
    if(tab==='radio'&&view==='group'){channels=(await api('channels')).channels;if($('channelList'))$('channelList').innerHTML=channelRows();}
-   if(redraw || (!W.contains(document.activeElement)&&!recording&&!voiceDraft&&!transfer&&(!draft||tab!=='chat')&&tab!=='radio'&&![...W.querySelectorAll('audio')].some(a=>!a.paused)))render();
+   if(redraw || (!W.contains(document.activeElement)&&!recording&&!voiceDraft&&!transfer&&(!draft||tab!=='chat')&&!['radio','user'].includes(tab)&&![...W.querySelectorAll('audio')].some(a=>!a.paused)))render();
    await readMessages();
  }catch(e){if(e.status===401){data=null;radio.stop();render();}else if(redraw)note(e.message,true);}
 }
@@ -239,7 +239,35 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(
      case 'reports':{const r=await api('channel-action',{channel:channelId,action:'reports'});if($('reportView'))$('reportView').textContent=r.reports.map(x=>fmt(x.created)+' · ID '+x.target+': '+x.note).join('\n')||'Nenhuma denúncia.';return;}
      case 'cancel-upload':transfer?.abort();await api('file-delete',{id:k});return;
      case 'file-delete':await api('file-delete',{id:k});await refresh();note('Acesso removido.');return;
-     case 'direct':case 'reserved':await api('profile',{mode:a});await refresh(true);return;
+     case 'direct':case 'reserved': {
+       if(modeSaving||!data)return;
+       const attempted=a==='direct'?'Direto':'Reservado';
+       const controls=Array.from($('receiveMode')?.querySelectorAll('button')||[]);
+       const result=$('receiveResult');
+       modeSaving=true;
+       for(const button of controls)button.disabled=true;
+       if(result){result.hidden=false;result.classList.remove('error');result.textContent='Salvando…';}
+       try{
+         const {profile}=await api('profile',{mode:a});
+         if(profile?.mode!==a)throw new Error('O servidor não confirmou a mudança.');
+         if(!data)return;
+         ++refSequence;
+         data.profile=profile;
+         for(const button of controls){
+           const active=button.dataset.act===a;
+           button.classList.toggle('active',active);
+           button.setAttribute('aria-pressed',String(active));
+         }
+         const hint=$('receiveHint');
+         if(hint)hint.textContent=(a==='direct'?'Quatro bipes, depois a voz.':'Quatro bipes, depois você escolhe se vai ouvir.')+' Requer áudio ativado e NEXTAPP aberto.';
+         if(result)result.textContent='Modo '+attempted+' ativado.';
+         else note('Modo '+attempted+' ativado.');
+       }catch(e){
+         if(result&&result.isConnected){result.classList.add('error');result.textContent='Não foi possível trocar o modo. '+e.message;}
+         else note(e.message,true);
+       }finally{modeSaving=false;for(const button of controls)button.disabled=false;}
+       return;
+     }
      case 'remove-photo':await api('profile',{photo:''});await refresh(true);return;
      case 'remove-status':await api('profile',{status:''});await refresh(true);return;
      case 'share':{const line='Meu NEXT ID é '+data.profile.id;if(navigator.share)await navigator.share({text:line});else if(navigator.clipboard){await navigator.clipboard.writeText(line);note('NEXT ID copiado.');}else note(line);return;}
@@ -247,6 +275,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(
    }
  });
 });
+W.addEventListener('contextmenu',e=>{if(e.target.closest('#receiveMode'))e.preventDefault();});
 W.addEventListener('input',e=>{
  if(e.target.id==='draft')draft=e.target.value;
  if(e.target.id==='filter'){
