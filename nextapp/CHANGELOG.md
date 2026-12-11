@@ -1,5 +1,6 @@
 # Mudanças
 ## V1.1
+- Cadastro em homologação só com nome e senha, quando o modo de testes é ativado. Contas de teste não autenticam na versão oficial.
 - Cinco abas responsivas com a referência visual, sem registros de demonstração.
 - Sessões Web protegidas, cadastro com confirmação, contatos, texto, gravação e histórico.
 - Rádio individual com modos e frequências com permissões e moderação.

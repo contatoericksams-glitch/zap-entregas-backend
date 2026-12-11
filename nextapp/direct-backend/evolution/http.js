@@ -3,6 +3,7 @@ const {createHash,randomBytes,randomUUID,timingSafeEqual} = require('node:crypto
 const {readFile} = require('node:fs/promises');
 const {join} = require('node:path');
 const {openDb} = require('./db');
+const {hashPassword,matchesPassword,validPassword} = require('../accounts');
 const hash = s => createHash('sha256').update(s).digest('hex');
 const HOUR = 3600000;
 const DAY = 24*HOUR;
@@ -15,7 +16,8 @@ const PHOTO=/^data:image\/(jpeg|png|webp);base64,/;
 const mime = {'html':'text/html; charset=utf-8','css':'text/css; charset=utf-8','js':'text/javascript; charset=utf-8','webmanifest':'application/manifest+json','png':'image/png'};
 const assets = new Set(['index.html','ui.css','icons.js','app.js','radio.js','capture.js','manifest.webmanifest','sw.js','icon-x-192.png','icon-x-512.png']);
 const cookieKey='nextapp_v11';
-const pilotCode=process.env.NEXTAPP_V11_PILOT_CODE||'';
+const openTest=process.env.NEXTAPP_V11_OPEN_TEST==='1';
+const pilotCode=openTest?'':(process.env.NEXTAPP_V11_PILOT_CODE||'');
 const cookieToken=r=>r.headers.cookie?.split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieKey+'='))?.split('=')[1];
 function json(res,code,data,headers={}) {
  res.writeHead(code, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff', ...headers});
@@ -40,7 +42,8 @@ async function openEvolution(storage){
  }
  const secure=process.env.NEXTAPP_V11_INSECURE_LOCAL === '1' ? '' : '; Secure';
  const sameOrigin=r=>!r.headers.origin || r.headers.origin === (secure?'https':'http')+'://'+r.headers.host;
- const account = async uid => accounts && (await q('SELECT radio_id FROM nextapp_accounts WHERE radio_id=$1', uid))[0];
+ const testAccount = async uid => openTest && (await q('SELECT radio_id,password_hash FROM nx11_test_account WHERE radio_id=$1',uid))[0];
+ const account = async uid => accounts && ((await q('SELECT radio_id FROM nextapp_accounts WHERE radio_id=$1', uid))[0] || await testAccount(uid));
  const me=async r=>{
    const raw=cookieToken(r);
    if (!raw || !/^[A-Za-z0-9_-]{43}$/.test(raw)) return null;
@@ -89,7 +92,7 @@ async function openEvolution(storage){
    const ip=process.env.NEXTAPP_TRUST_PROXY==='1' ? (r.headers['x-forwarded-for']||'').split(',').at(-1).trim()||r.socket.remoteAddress : r.socket.remoteAddress;
    if(typeof op!=='string'||!/^[a-z-]+$/.test(op)) throw err(404,'Rota não encontrada.');
    let data;
-   if(op==='info' && r.method==='POST'){return {inviteRequired:!!pilotCode,accountsConfigured:!!accounts,mailConfigured:!!(process.env.NEXTAPP_MAIL_API_KEY&&process.env.NEXTAPP_MAIL_FROM)};}
+   if(op==='info' && r.method==='POST'){return {inviteRequired:!!pilotCode,openTest,accountsConfigured:!!accounts,mailConfigured:!!(process.env.NEXTAPP_MAIL_API_KEY&&process.env.NEXTAPP_MAIL_FROM)};}
    if(op==='download'||op==='download-audio'){
      if(r.method!=='GET') throw err(405,'Método inválido.');
      data={id:new URL(r.url,'http://localhost').searchParams.get('id')};
@@ -101,6 +104,18 @@ async function openEvolution(storage){
      let uid=idOf(data.id);
      switch(op){
        case 'register': {
+         if(openTest){
+           const name=str(data.name,28);
+           if(!name || !validPassword(data.password)) throw err(400,'Informe um nome e uma senha de no mínimo 12 caracteres.');
+           limit('open-test-register:'+ip,8,HOUR);
+           limit('open-test-register-global',60,HOUR);
+           if(Number((await q('SELECT COUNT(*) AS n FROM nx11_test_account'))[0].n)>=500) throw err(503,'Limite de contas da versão de teste atingido.');
+           const passwordHash=await hashPassword(data.password);
+           const record=await storage.create(hash(randomBytes(32).toString('hex')),name);
+           if(!record) throw err(503,'Não foi possível criar um NEXT ID.');
+           await q('INSERT INTO nx11_test_account VALUES ($1,$2)',record.id,passwordHash);
+           return {id:record.id,verifiedImmediately:true};
+         }
          if(pilotCode && !timingSafeEqual(Buffer.from(hash(pilotCode)),Buffer.from(hash(str(data.invite,200)))))throw err(403,'Código de convite não confere.');
          if(str(data.email,254)!==data.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email) || typeof data.password!=='string' || data.password.length<12 || Buffer.byteLength(data.password)>256) throw err(400,'Informe e-mail válido e senha de 12 caracteres ou mais.');
          if(uid){
@@ -126,7 +141,11 @@ async function openEvolution(storage){
          return {};
        }
        case 'login': {
-         if(!await accounts.login(uid,data.password)) throw err(401,'NEXT ID, senha ou confirmação inválidos.');
+         const trial=uid&&await testAccount(uid);
+         const authenticated=trial
+           ? validPassword(data.password) && await matchesPassword(data.password,trial.password_hash)
+           : await accounts.login(uid,data.password);
+         if(!authenticated) throw err(401,'NEXT ID ou senha inválidos.');
          const token=randomBytes(32).toString('base64url');
          await q('INSERT INTO nx11_session VALUES ($1,$2,$3)',hash(token),uid,Date.now()+7*DAY);
          return json(res,200,{profile:await profile(uid,true)},{'Set-Cookie':cookieKey+'='+token+'; HttpOnly; SameSite=Strict; Path=/v11/; Max-Age=604800'+secure});

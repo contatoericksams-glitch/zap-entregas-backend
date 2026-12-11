@@ -19,6 +19,27 @@ test('V1.1: contas, sessões, contatos, conversas, arquivos, canais, PTT e PWA',
  const op=async(name,x={},who,code=200)=>{
    const r=await raw(name,x,who);const data=await r.json();assert.equal(r.status,code,name+': '+JSON.stringify(data));return data;
  };
+ if(process.env.NEXTAPP_V11_OPEN_TEST==='1'){
+   const info=await op('info');
+   assert.equal(info.openTest,true);
+   assert.equal(info.inviteRequired,false);
+   await op('register',{name:'Teste',password:'curta'},null,400);
+   const {id,verifiedImmediately}=await op('register',{name:'Teste imediato',password:pass});
+   assert.equal(verifiedImmediately,true);
+   assert.equal(mail.length,0);
+   const trial=await storage.pool.query('SELECT radio_id FROM nx11_test_account WHERE radio_id=$1',[id]);
+   assert.equal(trial.rowCount,1);
+   const official=await storage.pool.query('SELECT radio_id FROM nextapp_accounts WHERE radio_id=$1',[id]);
+   assert.equal(official.rowCount,0);
+   await op('login',{id,password:'Senha-incorreta-123'},null,401);
+   const login=await raw('login',{id,password:pass});
+   assert.equal(login.status,200);
+   const cookie=login.headers.get('set-cookie').split(';')[0];
+   assert.equal((await op('state',{},{cookie})).profile.id,id);
+   await op('logout',{},{cookie});
+   await op('state',{},{cookie},401);
+   return;
+ }
  const make=async name=>{
    const email=randomUUID()+'@example.test';const {id}=await op('register',{name,email,password:pass});
    await op('login',{id,password:pass},null,401);

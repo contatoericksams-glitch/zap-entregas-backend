@@ -1,5 +1,6 @@
 'use strict';
 const schema = [
+ 'CREATE TABLE IF NOT EXISTS nx11_test_account (radio_id INTEGER PRIMARY KEY REFERENCES radio(id), password_hash TEXT NOT NULL)',
  'CREATE TABLE IF NOT EXISTS nx11_session (token TEXT PRIMARY KEY, uid INTEGER NOT NULL REFERENCES radio(id), expires BIGINT NOT NULL)',
  "CREATE TABLE IF NOT EXISTS nx11_profile (uid INTEGER PRIMARY KEY REFERENCES radio(id), name TEXT NOT NULL DEFAULT '', bio TEXT NOT NULL DEFAULT '', mode TEXT NOT NULL DEFAULT 'reserved', photo TEXT, status TEXT, status_until BIGINT)",
  'CREATE TABLE IF NOT EXISTS nx11_contact (uid INTEGER NOT NULL REFERENCES radio(id), target INTEGER NOT NULL REFERENCES radio(id), favorite INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(uid,target))',

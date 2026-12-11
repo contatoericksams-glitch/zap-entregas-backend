@@ -2,7 +2,7 @@
 
 ## Como testar
 1. Abra `/v11/` em Chrome ou Edge. Não confunda a nova rota com a landing antiga.
-2. Use uma conta já confirmada ou cadastre dois e-mails, confirme cada código no seu próprio aparelho e guarde os dois NEXT IDs. A entrada diária usa ID e senha. Quando o piloto tem convite, o cadastro pedirá o código.
+2. Em homologação com cadastro de teste aberto, crie uma conta em cada aparelho só com nome e senha; guarde os NEXT IDs gerados. Não há convite, e-mail ou recuperação de senha para essas contas temporárias. No modo oficial, use conta já verificada ou confirme o e-mail para criar a conta.
 3. Adicione o NEXT ID do outro aparelho nos dois sentidos. Envie texto, grave um áudio, envie e reproduza no outro.
 4. Para o rádio individual, no destinatário abra **Rádio**, toque **Ativar áudio** e escolha **Direto** ou **Reservado** no **Perfil**. Segure **PTT** no remetente enquanto o destinatário ouve os quatro bipes e, em Reservado, confirma **Ouvir chamada**. Fale quando aparecer **Transmitindo**. Ao soltar, termina.
 5. Em Frequências, crie um canal público ou privado, convide usuários pelo NEXT ID se for privado e sintonize em cada dispositivo. Só um participante transmite por vez. Saída e silencioso não simulam ouvintes. O contador conta NEXT IDs distintos, não janelas.
@@ -13,6 +13,7 @@
 Servidor: Node.js 22.13+ e PostgreSQL. Em `nextapp/direct-backend`, execute `npm ci` e `npm start`. Configure no ambiente protegido:
 - `DATABASE_URL`: banco PostgreSQL do ambiente escolhido, com permissão para criar tabelas e índices. Use um banco descartável para testes locais. O SQLite continua atendendo o rádio anterior, mas não habilita cadastro na V1.1.
 - `NEXTAPP_MAIL_API_KEY` e `NEXTAPP_MAIL_FROM`: provedor Resend com remetente autorizado. Não versionar. São necessárias para enviar confirmação e recuperação.
+- `NEXTAPP_V11_OPEN_TEST=1` somente no ambiente de teste: cria contas isoladas sem e-mail/convite. Desative na versão oficial; contas de teste e suas sessões não são aceitas no modo oficial.
 - `NEXTAPP_V11_PILOT_CODE` opcional: convite para novos cadastros no piloto. Não versionar. Se omitido, cadastro não exige convite.
 - `NEXTAPP_TRUST_PROXY=1` apenas atrás de proxy conhecido que preencha `X-Forwarded-For`. `NEXTAPP_V11_INSECURE_LOCAL=1` apenas para HTTP de desenvolvimento no próprio dispositivo. Para homologação e celulares, use HTTPS/WSS no host que serve a aplicação.
 

@@ -4,7 +4,7 @@ const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const fmt=t=>new Date(Number(t)).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'});
 const tabs=[['chat','Conversas','Conversas'],['users','Contatos','Contatos'],['radio','Rádio','Rádio'],['folder','Arquivos Rápidos','Arquivos'],['user','Perfil','Perfil']];
 let data=null,authForm='login',newId='',tab='chat',view='individual',userId=0,channelId='',mobileDetail=false,channels=[],files=[],messages=[],draft='',search='',page=0,refreshTimer,noticeTimer,installEvent,refSequence=0,unread=false,historyBefore=null;
-let recording,recStream,recTimer,voiceDraft=null,transfer,inviteRequired=false;
+let recording,recStream,recTimer,voiceDraft=null,transfer,inviteRequired=false,openTest=false;
 const radio=createRadio((s,update)=>{updateRadio();if(update){unread=true;badge();scheduleRefresh();}});
 const badge=()=>{$('notifications').classList.toggle('unread',unread);};
 const avatar=(p,cls='avatar')=>'<span class="'+cls+'">'+(p?.photo?'<img src="'+esc(p.photo)+'" alt="">':esc(p?.name?.slice(0,2).toUpperCase()||'NX'))+'</span>';
@@ -30,10 +30,10 @@ function renderAuth(){
  const names={login:'Entre com seu NEXT ID',register:'Crie sua conta',verify:'Confirme seu e-mail',recover:'Recupere sua conta',reset:'Escolha uma nova senha'};
  const email=field('E-mail','email','type="email" autocomplete="email" maxlength="254" required');
  const token=field('Código do e-mail','token','required maxlength="64" autocomplete="one-time-code"');
- let fields=authForm==='login'?nextId('id',newId)+password():authForm==='register'?field('Como quer ser chamado?','name','maxlength="28" autocomplete="name" required')+email+password():authForm==='verify'?token:authForm==='recover'?email:token+password();
+ let fields=authForm==='login'?nextId('id',newId)+password():authForm==='register'?field('Como quer ser chamado?','name','maxlength="28" autocomplete="name" required')+(openTest?'':email)+password():authForm==='verify'?token:authForm==='recover'?email:token+password();
  if(authForm==='register'&&inviteRequired)fields+=field('Código de convite','invite','type="password" autocomplete="off" maxlength="200" required');
- if(authForm==='register')fields+='<details><summary>Já tenho ID da versão anterior</summary>'+field('NEXT ID anterior','id','inputmode="numeric" pattern="[0-9]{5}" maxlength="5"')+field('Chave de vínculo do seu dispositivo','legacyKey','type="password" pattern="[a-f0-9]{64}" maxlength="64"')+'<p class="muted">Use apenas se tiver a chave da sua instalação anterior. Uma conta já confirmada pode entrar com seu ID e senha.</p></details>';
- W.innerHTML='<section class="panel auth">'+heading(names[authForm])+'<p class="muted">Uma conta. Um ID. Sem número de telefone.</p><form data-form="'+authForm+'">'+fields+'<button class="orange">'+({login:'Entrar',register:'Enviar confirmação',verify:'Confirmar conta',recover:'Solicitar código',reset:'Salvar senha'}[authForm])+'</button></form><p id="authHint" class="notice"></p><div class="links">'+Object.keys(names).filter(x=>x!==authForm).map(x=>action(({login:'Entrar',register:'Cadastrar',verify:'Tenho um código',recover:'Esqueci a senha',reset:'Redefinir senha'}[x]),'auth-'+x,'class="light"')).join('')+'</div><p class="desktopnote">Uma empresa do grupo Erick Sams</p></section>';
+ if(!openTest&&authForm==='register')fields+='<details><summary>Já tenho ID da versão anterior</summary>'+field('NEXT ID anterior','id','inputmode="numeric" pattern="[0-9]{5}" maxlength="5"')+field('Chave de vínculo do seu dispositivo','legacyKey','type="password" pattern="[a-f0-9]{64}" maxlength="64"')+'<p class="muted">Use apenas se tiver a chave da sua instalação anterior. Uma conta já confirmada pode entrar com seu ID e senha.</p></details>';
+ W.innerHTML='<section class="panel auth">'+heading(names[authForm])+'<p class="muted">Uma conta. Um ID. Sem número de telefone.</p><form data-form="'+authForm+'">'+fields+'<button class="orange">'+({login:'Entrar',register:openTest?'Criar conta':'Enviar confirmação',verify:'Confirmar conta',recover:'Solicitar código',reset:'Salvar senha'}[authForm])+'</button></form><p id="authHint" class="notice"></p><div class="links">'+Object.keys(names).filter(x=>x!==authForm&&(!openTest||['login','register'].includes(x))).map(x=>action(({login:'Entrar',register:'Cadastrar',verify:'Tenho um código',recover:'Esqueci a senha',reset:'Redefinir senha'}[x]),'auth-'+x,'class="light"')).join('')+'</div><p class="desktopnote">Uma empresa do grupo Erick Sams</p></section>';
  W.setAttribute('aria-busy','false');
 }
 function render(){
@@ -190,7 +190,7 @@ W.addEventListener('submit',e=>{e.preventDefault();const form=e.target;const op=
    if(!data){
      const r=await api(op,values);
      if(op==='login'){newId='';data=await api('state');tab='chat';resetThread();render();radio.connect();return;}
-     if(op==='register'){newId=r.id;authForm='verify';render();$('authHint').textContent='Guarde seu NEXT ID '+r.id+'. Informe o código enviado ao seu e-mail.';return;}
+     if(op==='register'){newId=r.id;authForm=r.verifiedImmediately?'login':'verify';render();$('authHint').textContent='Guarde seu NEXT ID '+r.id+(r.verifiedImmediately?'. Ele já está ativo. Entre com a senha que você escolheu.':'. Informe o código enviado ao seu e-mail.');return;}
      if(op==='recover'){authForm='reset';render();$('authHint').textContent='Se houver conta com esse e-mail, o código foi solicitado.';return;}
      authForm='login';render();$('authHint').textContent=op==='verify'?'E-mail confirmado. Entre com seu NEXT ID.':'Senha atualizada. Entre novamente.';return;
    }
@@ -268,7 +268,7 @@ $('install').onclick=()=>attempt(async()=>{
 });
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 async function init(){
- try{inviteRequired=(await api('info')).inviteRequired;data=await api('state');render();radio.connect();}
+ try{const info=await api('info');inviteRequired=info.inviteRequired;openTest=info.openTest===true;data=await api('state');render();radio.connect();}
  catch(e){render();if(e.status!==401)note(e.message,true);}
 }
 init();

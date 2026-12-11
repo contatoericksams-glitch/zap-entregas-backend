@@ -133,4 +133,4 @@ async function openAccounts(pool, deliverEmail) {
   };
 }
 
-module.exports = { openAccounts };
+module.exports = { openAccounts, hashPassword, matchesPassword, validPassword };
