@@ -8,6 +8,7 @@ let storage;
 
 const peers = new Map();
 const limits = new Map();
+const accountLimits = new Map();
 const server = createServer((request, response) => {
   const health = request.url === '/health';
   response.writeHead(health ? 200 : 404, { 'Content-Type': 'application/json' });
@@ -60,10 +61,20 @@ async function register(peer, message) {
     }
   }
   if (peer.readyState !== WebSocket.OPEN) return;
+  attach(peer, record);
+}
+
+function attach(peer, record) {
   const previous = peers.get(record.id);
   if (previous) {
     finish(previous.burst);
     previous.close(4003, 'Session replaced');
+  }
+  if (peer.id && peer.id !== record.id) {
+    finish(peer.burst);
+    peers.delete(peer.id);
+    publishPresence(peer);
+    peer.selected = null;
   }
   peer.id = record.id;
   peer.name = record.name;
@@ -71,6 +82,47 @@ async function register(peer, message) {
   clearTimeout(peer.deadline);
   send(peer, { type: 'joined', ...record });
   publishPresence(peer);
+}
+
+const accountActions = new Set(['register', 'verify', 'login', 'recover', 'reset']);
+
+async function accountRequest(peer, message) {
+  const action = message.action;
+  if (!accountActions.has(action)) return;
+  const reply = (ok, error) => send(peer, { type: 'account', action, ok, error });
+  const accounts = storage.accounts;
+  if (!accounts) return reply(false, 'unavailable');
+  const now = Date.now();
+  let limit = accountLimits.get(peer.address);
+  if (!limit || limit.expires <= now) {
+    if (accountLimits.size >= 10000 && !limit) return reply(false, 'rate_limit');
+    limit = { expires: now + 60000, count: 0 };
+    accountLimits.set(peer.address, limit);
+  }
+  if (++limit.count > 10) return reply(false, 'rate_limit');
+
+  try {
+    switch (action) {
+      case 'register':
+        return reply(!!peer.id && await accounts.register(peer.id, message.email, message.password));
+      case 'verify':
+        return reply(await accounts.verify(message.token));
+      case 'recover':
+        return reply(await accounts.recover(message.email));
+      case 'reset':
+        return reply(await accounts.reset(message.token, message.password));
+      case 'login': {
+        if (!await accounts.login(message.id, message.password)) return reply(false);
+        const record = await storage.byId(message.id);
+        if (!record || peer.readyState !== WebSocket.OPEN) return reply(false);
+        attach(peer, record);
+        return reply(true);
+      }
+    }
+  } catch {
+    console.error('NEXTAPP account operation failed');
+    reply(false, 'unavailable');
+  }
 }
 
 function transmit(peer, sequence) {
@@ -124,6 +176,10 @@ radio.on('connection', (peer, request) => {
       let message;
       try { message = JSON.parse(data); } catch { return; }
       if (!message || typeof message !== 'object') return;
+      if (message.type === 'account') {
+        await accountRequest(peer, message);
+        return;
+      }
       if (!peer.id) {
         if (message.type === 'join') await register(peer, message);
         return;
@@ -193,6 +249,9 @@ setInterval(() => {
     }
   }
   for (const [address, limit] of limits) if (limit.expires <= Date.now()) limits.delete(address);
+  for (const [address, limit] of accountLimits) {
+    if (limit.expires <= Date.now()) accountLimits.delete(address);
+  }
 }, 30000).unref();
 
 openStorage().then(database => {
