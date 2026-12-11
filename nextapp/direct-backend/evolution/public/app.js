@@ -38,6 +38,7 @@ function renderAuth(){
 }
 function render(){
  if(!data)return renderAuth();
+ radio.setTone(data.pttTone===true);
  const p=person(), me=data.profile, c=channels.find(x=>x.id===channelId), mode=radio.state;
  $('identity').innerHTML=avatar(me);
  $('notifications').hidden=false;badge();

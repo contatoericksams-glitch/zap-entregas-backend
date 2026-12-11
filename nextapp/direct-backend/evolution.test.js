@@ -36,6 +36,18 @@ test('V1.1: contas, sessões, contatos, conversas, arquivos, canais, PTT e PWA',
    assert.equal(login.status,200);
    const cookie=login.headers.get('set-cookie').split(';')[0];
    assert.equal((await op('state',{},{cookie})).profile.id,id);
+   const tone=who=>fetch(base+'api/ptt-tone',{headers:who?{Cookie:who}:{}});
+   assert.equal((await tone()).status,401);
+   assert.equal((await tone(cookie)).status,404);
+   if(process.env.NEXTAPP_V11_PTT_TONE_MP3){
+     process.env.NEXTAPP_V11_PTT_TONE_USERS=String(id);
+     assert.equal((await op('state',{},{cookie})).pttTone,true);
+     const clip=await tone(cookie);assert.equal(clip.status,200);
+     assert.equal(clip.headers.get('content-type'),'audio/mpeg');
+     assert.match(clip.headers.get('cache-control'),/private, no-store/);
+     assert.deepEqual(Buffer.from(await clip.arrayBuffer()),Buffer.from(process.env.NEXTAPP_V11_PTT_TONE_MP3,'base64'));
+     delete process.env.NEXTAPP_V11_PTT_TONE_USERS;
+   }
    assert.equal((await op('profile',{mode:'direct'},{cookie})).profile.mode,'direct');
    const nextLogin=await raw('login',{id,password:pass});
    assert.equal(nextLogin.status,200);

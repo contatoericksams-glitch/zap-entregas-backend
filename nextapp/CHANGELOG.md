@@ -1,5 +1,6 @@
 # Mudanças
 ## V1.1
+- Na homologação, contas autorizadas ouvem o toque configurado ao pressionar o PTT. Os quatro bipes de recepção não mudaram. O arquivo não fica no repositório nem no cache da PWA.
 - Rádio individual entrega a chamada mesmo antes de o navegador liberar som. Sem botão de pré-ativação: se o som ainda estiver bloqueado, basta tocar em Ouvir chamada no aviso.
 - Rádio individual distingue aparelho desconectado, conectado sem áudio e em frequência. Ao voltar ao app, tenta recuperar conexão e áudio autorizado; o botão só confirma após resposta do servidor.
 - Rádio individual não pede sintonia e mostra a ativação de áudio antes do PTT.

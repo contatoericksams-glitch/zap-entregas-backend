@@ -1,6 +1,6 @@
 'use strict';
 function createRadio(callback){
- let ws, stopped=true, retry, ctx, audioRequested=false, next=0, srcs=new Set(), mic, work, releasing=false, pending=false, seq=0, granted=false, selected=null, tuneRequest=null, active=null, audioEnabled=false, speaking=false, muted=false, incomingTimeout, buttonConfig=null, holdTimer;
+ let startTone=null, ws, stopped=true, retry, ctx, audioRequested=false, next=0, srcs=new Set(), mic, work, releasing=false, pending=false, seq=0, granted=false, selected=null, tuneRequest=null, active=null, audioEnabled=false, speaking=false, muted=false, incomingTimeout, buttonConfig=null, holdTimer;
  const state={connected:false,channel:null,count:0,phase:'Desconectado',audio:false,speaker:null,muted:false};
  const report=()=>callback(state);
  const send=m=>{if(ws?.readyState===WebSocket.OPEN)ws.send(JSON.stringify(m));};
@@ -110,6 +110,21 @@ function createRadio(callback){
    context.onstatechange=syncAudio;
    syncAudio();
  }
+ function setTone(enabled){
+   if(enabled&&!startTone){startTone=new Audio();startTone.preload='auto';startTone.src='/v11/api/ptt-tone';}
+   if(!enabled&&startTone){startTone.pause();startTone.removeAttribute('src');startTone.load();startTone=null;}
+ }
+ function playStartTone(){
+   const sound=startTone;
+   if(!sound||sound.readyState<2)return Promise.resolve();
+   sound.currentTime=0;
+   return new Promise(resolve=>{
+     const done=()=>{clearTimeout(timer);sound.removeEventListener('ended',done);resolve();};
+     const timer=setTimeout(()=>{sound.pause();done();},340);
+     sound.addEventListener('ended',done,{once:true});
+     try{Promise.resolve(sound.play()).catch(done);}catch{done();}
+   });
+ }
  async function start(config){
    if(pending||granted||!state.connected||!config || (!config.target&&!config.channel))return;
    if(!navigator.mediaDevices?.getUserMedia){state.phase='O rádio precisa de HTTPS e permissão de microfone.';report();return;}
@@ -117,10 +132,13 @@ function createRadio(callback){
    const current=++seq;
    state.phase='Preparando microfone…';report();
    try{
-     await getContext();
+     const warming=getContext();
+     const cue=playStartTone();
+     await warming;
      if(!ctx.audioWorklet)throw new Error('Rádio incompatível com este navegador.');
      await ctx.audioWorklet.addModule('capture.js');
      if(current!==seq||releasing)return;
+     await cue;if(current!==seq||releasing)return;
      const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
      if(current!==seq||releasing||!state.connected){stream.getTracks().forEach(t=>t.stop());return;}
      mic=stream;
@@ -148,8 +166,8 @@ function createRadio(callback){
  document.addEventListener('keyup',e=>{if(e.code==='F8'&&buttonConfig){e.preventDefault();release();}});
  return {
    state,connect:()=>{if(stopped){stopped=false;connect();}},
-   stop:()=>{stopped=true;clearTimeout(retry);release();hideIncoming();ws?.close();ws=null;state.connected=false;state.channel=null;state.count=0;state.speaker=null;state.phase='Desconectado';selected=null;muted=false;audioRequested=false;audioEnabled=false;state.audio=false;ctx?.close().catch(()=>{});ctx=null;active=null;},
-   enable,release,
+   stop:()=>{setTone(false);stopped=true;clearTimeout(retry);release();hideIncoming();ws?.close();ws=null;state.connected=false;state.channel=null;state.count=0;state.speaker=null;state.phase='Desconectado';selected=null;muted=false;audioRequested=false;audioEnabled=false;state.audio=false;ctx?.close().catch(()=>{});ctx=null;active=null;},
+   enable,release,setTone,
    tune:id=>{if(state.connected){tuneRequest=id;send({type:'tune',channel:id});}},
    leave:()=>{const wasTuning=!!(selected||tuneRequest||state.channel);selected=null;tuneRequest=null;if(wasTuning)send({type:'leave'});},
    mute:()=>{muted=!muted;state.muted=muted;send({type:'mute',enabled:muted});if(muted)resetPlayback();report();},

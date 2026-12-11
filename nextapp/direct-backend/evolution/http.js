@@ -17,6 +17,9 @@ const mime = {'html':'text/html; charset=utf-8','css':'text/css; charset=utf-8',
 const assets = new Set(['index.html','ui.css','icons.js','app.js','radio.js','capture.js','manifest.webmanifest','sw.js','icon-x-192.png','icon-x-512.png']);
 const cookieKey='nextapp_v11';
 const openTest=process.env.NEXTAPP_V11_OPEN_TEST==='1';
+const pttToneBytes=process.env.NEXTAPP_V11_PTT_TONE_MP3||'';
+const pttTone=openTest&&pttToneBytes.length<=16000&&/^[A-Za-z0-9+/]+={0,2}$/.test(pttToneBytes)?Buffer.from(pttToneBytes,'base64'):null;
+const hasPttTone=uid=>!!pttTone && (process.env.NEXTAPP_V11_PTT_TONE_USERS||'').split(',').some(id=>id.trim()===String(uid));
 const pilotCode=openTest?'':(process.env.NEXTAPP_V11_PILOT_CODE||'');
 const cookieToken=r=>r.headers.cookie?.split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieKey+'='))?.split('=')[1];
 function json(res,code,data,headers={}) {
@@ -93,7 +96,7 @@ async function openEvolution(storage){
    if(typeof op!=='string'||!/^[a-z-]+$/.test(op)) throw err(404,'Rota não encontrada.');
    let data;
    if(op==='info' && r.method==='POST'){return {inviteRequired:!!pilotCode,openTest,accountsConfigured:!!accounts,mailConfigured:!!(process.env.NEXTAPP_MAIL_API_KEY&&process.env.NEXTAPP_MAIL_FROM)};}
-   if(op==='download'||op==='download-audio'){
+   if(op==='download'||op==='download-audio'||op==='ptt-tone'){
      if(r.method!=='GET') throw err(405,'Método inválido.');
      data={id:new URL(r.url,'http://localhost').searchParams.get('id')};
    } else if(r.method==='POST'){limit('ip:'+ip,240,60000); data=await body(r);}
@@ -160,6 +163,11 @@ async function openEvolution(storage){
    const now=Date.now();
    switch(op){
      case 'logout': await q('DELETE FROM nx11_session WHERE token=$1',api.hashToken(r));disconnect(uid,api.hashToken(r));return json(res,200,{ok:true},{'Set-Cookie':cookieKey+'=; HttpOnly; SameSite=Strict; Path=/v11/; Max-Age=0'+secure});
+     case 'ptt-tone': {
+       if(!hasPttTone(uid))throw err(404,'Toque não disponível.');
+       res.writeHead(200,{'Content-Type':'audio/mpeg','Cache-Control':'private, no-store','Content-Length':pttTone.length,'X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'});
+       return res.end(pttTone);
+     }
      case 'state': {
        const rows=await q('SELECT target,favorite,blocked FROM nx11_contact WHERE uid=$1 ORDER BY favorite DESC,target',uid);
        const contacts=[];
@@ -174,7 +182,7 @@ async function openEvolution(storage){
        for(const candidate of [...new Set(conv.map(x=>x.sender===uid?x.recipient:x.sender))]){
          if(!await blocked(uid,candidate)) {const p=await profile(candidate,false,uid); if(p)conversations.push(p);}
        }
-       return {profile:await profile(uid,true),contacts,conversations};
+       return {profile:await profile(uid,true),contacts,conversations,pttTone:hasPttTone(uid)};
      }
      case 'contact': {
        if(target===uid || !await account(target)) throw err(404,'NEXT ID indisponível.');
