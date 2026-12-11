@@ -1,6 +1,7 @@
 'use strict';
 
 const { randomInt } = require('node:crypto');
+const { openAccounts } = require('./accounts');
 const schema = `
   CREATE TABLE IF NOT EXISTS radio (
     id INTEGER PRIMARY KEY CHECK (id BETWEEN 10000 AND 99999),
@@ -11,12 +12,32 @@ const schema = `
 
 async function openStorage() {
   const url = process.env.DATABASE_URL;
-  let byId, byCredential, insert, rename;
+  let byId, byCredential, insert, rename, accounts;
   if (url) {
     const { Pool } = require('pg');
     const pool = new Pool({ connectionString: url, max: 5, connectionTimeoutMillis: 5000 });
     await pool.query(schema);
     pool.on('error', () => console.error('Database connection lost'));
+    if (process.env.NEXTAPP_MAIL_API_KEY && process.env.NEXTAPP_MAIL_FROM) {
+      accounts = await openAccounts(pool, async ({ purpose, email, token }) => {
+        const verify = purpose === 'verify';
+        const response = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          signal: AbortSignal.timeout(10000),
+          headers: {
+            Authorization: 'Bearer ' + process.env.NEXTAPP_MAIL_API_KEY,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            from: process.env.NEXTAPP_MAIL_FROM,
+            to: [email],
+            subject: verify ? 'Confirme seu e-mail no NEXTAPP' : 'Recupere sua conta NEXTAPP',
+            text: 'Seu código NEXTAPP é ' + token + '. Ele expira em 20 minutos.'
+          })
+        });
+        if (!response.ok) throw new Error('Email delivery unavailable');
+      });
+    }
     byId = async id => (await pool.query('SELECT id, name FROM radio WHERE id = $1', [id])).rows[0];
     byCredential = async key => (await pool.query(
       'SELECT id, name FROM radio WHERE credential = $1', [key])).rows[0];
@@ -37,6 +58,7 @@ async function openStorage() {
     rename = (id, name) => update.run(name, id);
   }
   return {
+    accounts,
     byId,
     byCredential,
     rename,
