@@ -42,7 +42,7 @@ function createRadio(callback){
        case 'update':callback(state,true);return;
        case 'tuned':selected=m.channel;tuneRequest=null;state.channel=m.channel;state.count=m.count;state.phase='Frequência sintonizada';state.muted=false;muted=false;break;
        case 'count':state.count=m.count;break;
-       case 'left':selected=null;tuneRequest=null;state.channel=null;state.count=0;state.speaker=null;state.phase=m.reason||'Fora da frequência';speaking=false;active=null;resetPlayback();break;
+       case 'left':selected=null;tuneRequest=null;state.channel=null;state.count=0;state.speaker=null;state.phase=m.reason||'Conectado';speaking=false;active=null;resetPlayback();break;
        case 'radio-error':if(m.sequence!=null && m.sequence!==seq)return;state.phase=m.reason;pending=false;granted=false;tuneRequest=null;clearTimeout(holdTimer);stopMic();break;
        case 'waiting':if(m.sequence!==seq||releasing)break;state.phase='Aguardando o destinatário. Continue segurando.';break;
        case 'granted':if(m.sequence!==seq||releasing){send({type:'release',sequence:m.sequence});break;}granted=true;pending=false;state.phase='Transmitindo';break;
@@ -111,7 +111,7 @@ function createRadio(callback){
    stop:()=>{stopped=true;clearTimeout(retry);release();hideIncoming();ws?.close();selected=null;muted=false;audioEnabled=false;state.audio=false;ctx?.close().catch(()=>{});ctx=null;active=null;},
    enable,release,
    tune:id=>{if(state.connected){tuneRequest=id;send({type:'tune',channel:id});}},
-   leave:()=>{selected=null;send({type:'leave'});},
+   leave:()=>{const wasTuning=!!(selected||tuneRequest||state.channel);selected=null;tuneRequest=null;if(wasTuning)send({type:'leave'});},
    mute:()=>{muted=!muted;state.muted=muted;send({type:'mute',enabled:muted});if(muted)resetPlayback();report();},
    bind:(btn,config)=>{
      buttonConfig=btn?config:null;
