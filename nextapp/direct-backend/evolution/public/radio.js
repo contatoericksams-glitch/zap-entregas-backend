@@ -60,12 +60,30 @@ function createRadio(callback){
          active=m.call;speaking=false;state.phase='Chamada de '+m.name;const box=document.getElementById('incoming');box.hidden=false;box.replaceChildren();
          const line=document.createElement('p');line.textContent=m.name+' está chamando pelo rádio.';box.append(line);
          const reject=document.createElement('button');reject.textContent='Recusar';reject.className='light';reject.onclick=()=>{send({type:'reject',call:m.call});hideIncoming();};box.append(reject);
-         if(m.mode==='reserved'){
-           const accept=document.createElement('button');accept.textContent='Ouvir chamada';accept.className='orange';accept.disabled=true;
-           accept.onclick=()=>{send({type:'accept',call:m.call});hideIncoming();};box.prepend(accept);
-           const heard=await beep();if(active===m.call&&heard)accept.disabled=false;
-         } else if(await beep() && active===m.call){send({type:'ready',call:m.call});hideIncoming();}
-         incomingTimeout=setTimeout(hideIncoming,16000);break;
+         incomingTimeout=setTimeout(hideIncoming,16000);
+         const response=m.mode==='direct'?'ready':'accept';
+         if(ctx?.state==='running'&&audioEnabled){
+           const heard=await beep();
+           if(active!==m.call||box.hidden)break;
+           if(heard&&m.mode==='direct'&&ctx.state==='running'){send({type:response,call:m.call});hideIncoming();break;}
+           if(heard&&ctx.state==='running'){
+             const accept=document.createElement('button');accept.textContent='Ouvir chamada';accept.className='orange';
+             accept.onclick=()=>{if(active===m.call){send({type:response,call:m.call});hideIncoming();}};
+             box.prepend(accept);break;
+           }
+         }
+         const accept=document.createElement('button');accept.textContent='Ouvir chamada';accept.className='orange';
+         accept.onclick=async()=>{
+           accept.disabled=true;
+           try{
+             await enable();
+             if(active===m.call&&!box.hidden&&await beep()&&active===m.call&&!box.hidden){
+               send({type:response,call:m.call});hideIncoming();
+             }
+           }catch{if(active===m.call&&!box.hidden)line.textContent='Toque em Ouvir chamada para liberar o som nesta chamada.';}
+           finally{accept.disabled=false;}
+         };
+         box.prepend(accept);break;
        }
        case 'speaker':active=m.call;speaking=true;state.speaker=m.name;if(!pending&&!granted)state.phase='Recebendo';break;
        case 'receiving':active=m.call;speaking=true;state.speaker=m.name;state.phase='Recebendo';hideIncoming();break;
@@ -123,7 +141,9 @@ function createRadio(callback){
  window.addEventListener('focus',restore);window.addEventListener('online',restore);
  document.addEventListener('visibilitychange',()=>{if(document.hidden)release();else restore();});
  // On returning to the app, the browser may only unlock audio on another user interaction.
- document.addEventListener('click',e=>{if(e.isTrusted&&e.target?.id!=='arm')resumeAudio();},true);
+ document.addEventListener('click',e=>{
+   if(e.isTrusted&&!stopped&&!document.hidden&&!e.target?.closest?.('#incoming')&&(!audioEnabled||ctx?.state!=='running'))void enable().catch(()=>{});
+ },true);
  document.addEventListener('keydown',e=>{if(e.code==='F8'&&buttonConfig){e.preventDefault();if(!e.repeat)start(buttonConfig());}});
  document.addEventListener('keyup',e=>{if(e.code==='F8'&&buttonConfig){e.preventDefault();release();}});
  return {

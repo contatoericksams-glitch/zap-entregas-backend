@@ -102,8 +102,17 @@ test('V1.1: contas, sessões, contatos, conversas, arquivos, canais, PTT e PWA',
  await assertRadioReason(10,/desconectado/);
  bb=await socket(b);
  bb.send('arm',{enabled:false});assert.equal((await bb.wait('armed')).enabled,false);
- await assertRadioReason(11,/Ativar áudio/);
+ await op('profile',{mode:'direct'},b);
+ await sleep(265);
+ aa.send('talk',{target:b.id,sequence:11});
+ await aa.wait('waiting');
+ const noAudio=await bb.wait('incoming');assert.equal(noAudio.mode,'reserved');
+ bb.send('accept',{call:noAudio.call});await sleep(60);
+ assert.equal(aa.received.some(x=>x.type==='granted'),false);
  bb.send('arm',{enabled:true});assert.equal((await bb.wait('armed')).enabled,true);
+ bb.send('accept',{call:noAudio.call});await aa.wait('granted');await bb.wait('receiving');
+ aa.send('release',{sequence:11});await aa.wait('end');await bb.wait('end');
+ await op('profile',{mode:'reserved'},b);
  await sleep(265);
  const sample=Buffer.alloc(640,63);
  aa.send('talk',{target:b.id,sequence:1});await aa.wait('waiting');
@@ -166,20 +175,29 @@ test('V1.1: contas, sessões, contatos, conversas, arquivos, canais, PTT e PWA',
      await pb.locator('#history audio').nth(1).waitFor();
      await pb.locator('#history audio').last().evaluate(el=>el.play());
      assert.equal(await pa.evaluate(()=>document.documentElement.scrollWidth),393);
-     assert.equal(await pb.locator('.workspace').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),2);
      assert.equal((await pa.evaluate(async()=>await (await navigator.serviceWorker.ready).scope)),base);
-     // The button refers to this device, not to the selected contact.
-     await pa.getByRole('button',{name:'Rádio',exact:true}).last().click();
-     await pa.getByRole('button',{name:'Ativar áudio',exact:true}).click();
-     await pa.getByRole('button',{name:'Áudio ativado neste celular',exact:true}).waitFor();
-     await pb.getByRole('button',{name:'Rádio',exact:true}).last().click();
-     assert.equal(await pb.getByRole('button',{name:'Ativar áudio',exact:true}).count(),1);
-     await pb.getByRole('button',{name:'Ativar áudio',exact:true}).click();
-     await pb.getByRole('button',{name:'Áudio ativado neste celular',exact:true}).waitFor();
+     assert.equal(await pa.getByRole('button',{name:'Ativar áudio',exact:true}).count(),0);
+     // A pre-authenticated page receiving a call before its first tap.
+     assert.equal(await pb.locator('.workspace').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),2);
+     if(process.env.NEXTAPP_TEST_SCREENSHOTS)await pb.screenshot({path:process.env.NEXTAPP_TEST_SCREENSHOTS+'/nextapp-desktop.png'});
+     await desktop.close();const closed=once(bb.ws,'close');bb.ws.close();await closed;
+     const fresh=await browser.newContext({viewport:{width:393,height:852}});
+     const [cookieName,...cookieValue]=b.cookie.split('=');
+     await fresh.addCookies([{name:cookieName,value:cookieValue.join('='),url:base}]);
+     const receiverPage=await fresh.newPage();
+     const connected=receiverPage.waitForEvent('websocket');
+     await receiverPage.goto(base);await receiverPage.getByRole('navigation').waitFor();
+     await connected;await sleep(275);
+     aa.send('leave');await aa.wait('left');
+     aa.send('talk',{target:b.id,sequence:21});await aa.wait('waiting');
+     await receiverPage.getByRole('region',{name:'Chamada de rádio'}).getByText('Alice está chamando pelo rádio.').waitFor();
+     await receiverPage.getByRole('button',{name:'Ouvir chamada'}).click();
+     await aa.wait('granted');
+     aa.ws.send(sample);aa.send('release',{sequence:21});await aa.wait('end');
+     await fresh.close();
      const cdp=await mobile.newCDPSession(pa);const manifest=await cdp.send('Page.getAppManifest');assert.equal(manifest.errors.filter(x=>x.critical).length,0);
      if(process.env.NEXTAPP_TEST_SCREENSHOTS){
        await pa.screenshot({path:process.env.NEXTAPP_TEST_SCREENSHOTS+'/nextapp-mobile.png'});
-       await pb.screenshot({path:process.env.NEXTAPP_TEST_SCREENSHOTS+'/nextapp-desktop.png'});
      }
      await pa.getByRole('button',{name:'Arquivos Rápidos',exact:true}).click();await pa.getByRole('heading',{name:'Enviar arquivo'}).waitFor();
      await pa.getByRole('button',{name:'Perfil',exact:true}).click();await pa.getByRole('heading',{name:'Recepção de rádio'}).waitFor();

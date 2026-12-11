@@ -45,7 +45,7 @@ function addRadio(api){
  };
  function fail(p,m,reason){send(p,{type:'radio-error',reason,sequence:m.sequence});}
  async function control(p,m){
-   if(m.type==='arm'){p.armed=m.enabled===true;send(p,{type:'armed',enabled:p.armed});const call=locks.get(p.uid);if(!p.armed&&call?.receiver===p)done(call,'audio-off');return;}
+   if(m.type==='arm'){p.armed=m.enabled===true;send(p,{type:'armed',enabled:p.armed});const call=locks.get(p.uid);if(!p.armed&&call?.receiver===p&&call.live)done(call,'audio-off');return;}
    if(m.type==='tune'){
      const c=await api.channel(String(m.channel||'').slice(0,8));
      if(!await api.canTune(c,p.uid)||p.readyState!==WebSocket.OPEN) return fail(p,m,'Frequência indisponível.');
@@ -66,7 +66,7 @@ function addRadio(api){
    if(m.type==='release'){if(call?.sender===p && call.sequence===m.sequence)done(call);return;}
    if(m.type==='reject'){if(call?.receiver===p && call.id===m.call)done(call,'rejected');return;}
    if(m.type==='ready' || m.type==='accept'){
-     if(call?.receiver===p && call.id===m.call && !call.live && m.type===(call.mode==='direct'?'ready':'accept'))go(call);
+     if(p.armed && call?.receiver===p && call.id===m.call && !call.live && m.type===(call.mode==='direct'?'ready':'accept'))go(call);
      return;
    }
    if(m.type!=='talk'||!Number.isSafeInteger(m.sequence))return;
@@ -92,14 +92,15 @@ function addRadio(api){
    }
    const target=Number(m.target);
    if(!Number.isInteger(target)||!await api.allowed(p.uid,target)||!await api.reciprocal(target,p.uid))return fail(p,m,'Para chamar, o destinatário precisa ter você nos contatos.');
-   const mode=(await api.profile(target,true))?.mode;
+   const preference=(await api.profile(target,true))?.mode;
    if(p.readyState!==WebSocket.OPEN||locks.has(target)||locks.has(p.uid))return fail(p,m,'Rádio ocupado.');
    const peers=[...(users.get(target)||[])].filter(x=>x.readyState===WebSocket.OPEN);
    if(!peers.length)return fail(p,m,'Contato desconectado do rádio. Peça para abrir o NEXTAPP.');
    const individual=peers.filter(x=>!x.channel);
    if(!individual.length)return fail(p,m,'Contato em uma frequência. Peça para voltar ao Rádio individual.');
-   const receiver=individual.reverse().find(x=>x.armed);
-   if(!receiver)return fail(p,m,'Contato conectado. Falta tocar em Ativar áudio no celular dele.');
+   const latest=individual.reverse();
+   const receiver=latest.find(x=>x.armed)||latest[0];
+   const mode=preference==='direct'&&receiver.armed?'direct':'reserved';
    Object.assign(source,{receiver,mode,ids:[p.uid,target]});
    calls.set(source.id,source);for(const uid of source.ids)locks.set(uid,source);
    armed(source,15000);
