@@ -1,0 +1,35 @@
+*{box-sizing:border-box}
+:root{font-family:system-ui,sans-serif;background:#f5effb;color:#2b1743}
+body{margin:0}
+main{width:min(100%,460px);margin:auto;padding:20px 22px 30px}
+header,.identity,form{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{margin-bottom:20px}
+img{height:auto;max-width:65%}
+.card,button,input{border-radius:16px;background:#fff;color:inherit}
+.card{padding:15px 16px;border:1px solid #e7d9f3;box-shadow:0 4px 16px #3d1a6314}
+.identity strong{display:block;font-size:2.25rem;color:#54288a}
+form{margin:12px 0}
+button,input{font:inherit;padding:11px 12px;border:1px solid #d9c8e9;min-height:44px}
+button{font-weight:650;cursor:pointer}
+button:disabled{opacity:.48;cursor:default}
+input{width:100%;min-width:0}
+#audio{display:block;margin:22px auto}
+#audio[hidden]{display:none}
+#ptt{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;width:min(63vw,244px);aspect-ratio:1;background:linear-gradient(150deg,#6634a3,#35165c);color:#fff;border:3px solid #f47a22;border-radius:50%;margin:30px auto 12px;box-shadow:0 5px 24px #55298b40;touch-action:none;user-select:none;-webkit-user-select:none}
+#ptt[data-mode="talking"]{border-color:#ffb36f}
+#ptt[data-mode="receiving"]{border-color:#69da9f}
+#status{text-align:center;min-height:1.5em}
+.online{color:#167244}
+:focus-visible{outline:3px solid #61319f;outline-offset:3px}
+
+.group-signature{display:grid;gap:3px;width:max-content;max-width:100%;margin:20px auto 0;padding:9px 22px 10px;text-align:center;background:#fff;border:1px solid #e7d9f3;border-radius:16px}
+.group-signature span{font-size:.72rem;color:#66606d}
+.group-signature strong{font-size:1rem;letter-spacing:.045em;color:#30204f}
+
+#install-help{width:min(90vw,380px);padding:20px;border:1px solid #d9c8e9;border-radius:18px;color:#282331}
+#install-help::backdrop{background:#28233177}
+#install-help h2{margin-top:0;font-size:1.25rem}
+#install-help p{line-height:1.45}
+#install-help form{justify-content:flex-end;margin-bottom:0}
+
+#install{background:#f47a22;color:#23142e;border-color:#f47a22;font-weight:750}

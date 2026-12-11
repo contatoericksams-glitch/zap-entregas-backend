@@ -1,0 +1,125 @@
+'use strict';
+function createRadio(callback){
+ let ws, stopped=true, retry, ctx, next=0, srcs=new Set(), mic, work, releasing=false, pending=false, seq=0, granted=false, selected=null, tuneRequest=null, active=null, audioEnabled=false, speaking=false, muted=false, incomingTimeout, buttonConfig=null, holdTimer;
+ const state={connected:false,channel:null,count:0,phase:'Desconectado',audio:false,speaker:null,muted:false};
+ const report=()=>callback(state);
+ const send=m=>{if(ws?.readyState===WebSocket.OPEN)ws.send(JSON.stringify(m));};
+ const resetPlayback=()=>{for(const s of srcs)try{s.stop();}catch{}srcs.clear();next=0;};
+ const hideIncoming=()=>{clearTimeout(incomingTimeout);document.getElementById('incoming').hidden=true;document.getElementById('incoming').replaceChildren();};
+ const stopMic=()=>{mic?.getTracks().forEach(t=>t.stop());mic=null;try{work?.disconnect();}catch{}work=null;};
+ const getContext=async()=>{
+   if(!ctx){const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)throw new Error('Áudio não suportado neste navegador.');ctx=new Audio({latencyHint:'interactive'});}
+   if(ctx.state!=='running')await ctx.resume();
+   if(ctx.state!=='running')throw new Error('Toque novamente para ativar o áudio.');
+ };
+ const beep=async(n=4)=>{
+   if(!audioEnabled||ctx?.state!=='running')return false;
+   const t=ctx.currentTime;
+   for(let i=0;i<n;i++){
+     const o=ctx.createOscillator(),g=ctx.createGain(),start=t+i*.14;
+     o.type='sine';o.frequency.value=880;g.gain.setValueAtTime(0,start);g.gain.linearRampToValueAtTime(.12,start+.009);g.gain.exponentialRampToValueAtTime(.001,start+.085);
+     o.connect(g).connect(ctx.destination);o.start(start);o.stop(start+.095);
+   }
+   await new Promise(r=>setTimeout(r,n*140));return true;
+ };
+ function playback(data){
+   if(!audioEnabled || muted || !active || !speaking || ctx?.state!=='running')return;
+   const view=new DataView(data);const buf=ctx.createBuffer(1,data.byteLength/2,16000);const out=buf.getChannelData(0);
+   for(let i=0;i<out.length;i++)out[i]=view.getInt16(2*i,true)/32768;
+   if(next>ctx.currentTime+.45)return;
+   const src=ctx.createBufferSource();src.buffer=buf;src.connect(ctx.destination);
+   next=Math.max(ctx.currentTime+.045,next);src.start(next);next+=buf.duration;srcs.add(src);src.onended=()=>srcs.delete(src);
+ }
+ function connect(){
+   if(stopped)return;
+   const scheme=location.protocol==='https:'?'wss:':'ws:';
+   ws=new WebSocket(scheme+'//'+location.host+'/v11/radio');ws.binaryType='arraybuffer';
+   ws.onmessage=async e=>{
+     if(typeof e.data!=='string'){playback(e.data);return;}
+     let m;try{m=JSON.parse(e.data);}catch{return;}
+     switch(m.type){
+       case 'connected':state.connected=true;state.phase='Conectado';send({type:'arm',enabled:audioEnabled});if(selected)send({type:'tune',channel:selected});break;
+       case 'update':callback(state,true);return;
+       case 'tuned':selected=m.channel;tuneRequest=null;state.channel=m.channel;state.count=m.count;state.phase='Frequência sintonizada';state.muted=false;muted=false;break;
+       case 'count':state.count=m.count;break;
+       case 'left':selected=null;tuneRequest=null;state.channel=null;state.count=0;state.speaker=null;state.phase=m.reason||'Fora da frequência';speaking=false;active=null;resetPlayback();break;
+       case 'radio-error':if(m.sequence!=null && m.sequence!==seq)return;state.phase=m.reason;pending=false;granted=false;tuneRequest=null;clearTimeout(holdTimer);stopMic();break;
+       case 'waiting':if(m.sequence!==seq||releasing)break;state.phase='Aguardando o destinatário. Continue segurando.';break;
+       case 'granted':if(m.sequence!==seq||releasing){send({type:'release',sequence:m.sequence});break;}granted=true;pending=false;state.phase='Transmitindo';break;
+       case 'incoming':{
+         active=m.call;speaking=false;state.phase='Chamada de '+m.name;const box=document.getElementById('incoming');box.hidden=false;box.replaceChildren();
+         const line=document.createElement('p');line.textContent=m.name+' está chamando pelo rádio.';box.append(line);
+         const reject=document.createElement('button');reject.textContent='Recusar';reject.className='light';reject.onclick=()=>{send({type:'reject',call:m.call});hideIncoming();};box.append(reject);
+         if(m.mode==='reserved'){
+           const accept=document.createElement('button');accept.textContent='Ouvir chamada';accept.className='orange';accept.disabled=true;
+           accept.onclick=()=>{send({type:'accept',call:m.call});hideIncoming();};box.prepend(accept);
+           const heard=await beep();if(active===m.call&&heard)accept.disabled=false;
+         } else if(await beep() && active===m.call){send({type:'ready',call:m.call});hideIncoming();}
+         incomingTimeout=setTimeout(hideIncoming,16000);break;
+       }
+       case 'speaker':active=m.call;speaking=true;state.speaker=m.name;if(!pending&&!granted)state.phase='Recebendo';break;
+       case 'receiving':active=m.call;speaking=true;state.speaker=m.name;state.phase='Recebendo';hideIncoming();break;
+       case 'end':
+         if(active===m.call){active=null;speaking=false;state.speaker=null;hideIncoming();if(m.reason!=='ended')resetPlayback();}
+         if(granted||pending){granted=false;pending=false;stopMic();clearTimeout(holdTimer);}
+         state.phase=m.reason==='rejected'?'Chamada recusada':m.reason==='timeout'?'Tempo de chamada encerrado':state.channel?'Frequência sintonizada':'Conectado';
+         break;
+     }
+     report();
+   };
+   ws.onclose=e=>{
+     state.connected=false;state.channel=null;state.count=0;state.speaker=null;state.phase='Desconectado';granted=false;pending=false;hideIncoming();stopMic();clearTimeout(holdTimer);report();
+     if(!stopped&&e.code!==4001)retry=setTimeout(connect,2500);else if(e.code===4001)callback(state,true);
+   };
+ }
+ async function enable(){
+   await getContext();
+   audioEnabled=ctx.state==='running';state.audio=audioEnabled;send({type:'arm',enabled:audioEnabled});report();
+   ctx.onstatechange=()=>{const available=audioEnabled&&ctx.state==='running';state.audio=available;send({type:'arm',enabled:available});report();};
+ }
+ async function start(config){
+   if(pending||granted||!state.connected||!config || (!config.target&&!config.channel))return;
+   if(!navigator.mediaDevices?.getUserMedia){state.phase='O rádio precisa de HTTPS e permissão de microfone.';report();return;}
+   releasing=false;pending=true;
+   const current=++seq;
+   state.phase='Preparando microfone…';report();
+   try{
+     await getContext();
+     if(!ctx.audioWorklet)throw new Error('Rádio incompatível com este navegador.');
+     await ctx.audioWorklet.addModule('capture.js');
+     if(current!==seq||releasing)return;
+     const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
+     if(current!==seq||releasing||!state.connected){stream.getTracks().forEach(t=>t.stop());return;}
+     mic=stream;
+     work=new AudioWorkletNode(ctx,'capture');
+     ctx.createMediaStreamSource(mic).connect(work);
+     work.port.onmessage=e=>{if(granted&&!releasing&&current===seq&&ws?.readyState===1&&ws.bufferedAmount<32768)ws.send(e.data);};
+     send({type:'talk',sequence:current,...config});
+     holdTimer=setTimeout(release,62000);
+   }catch(e){if(current===seq&&!releasing){pending=false;stopMic();state.phase=e.name==='NotAllowedError'?'Permita o acesso ao microfone para falar.':e.message||'Microfone indisponível.';report();}}
+ }
+ function release(){
+   if(!pending&&!granted)return;
+   releasing=true;pending=false;granted=false;clearTimeout(holdTimer);stopMic();send({type:'release',sequence:seq});
+   state.phase=state.channel?'Frequência sintonizada':state.connected?'Conectado':'Desconectado';report();
+ }
+ window.addEventListener('blur',release);document.addEventListener('visibilitychange',()=>{if(document.hidden)release();});
+ document.addEventListener('keydown',e=>{if(e.code==='F8'&&buttonConfig){e.preventDefault();if(!e.repeat)start(buttonConfig());}});
+ document.addEventListener('keyup',e=>{if(e.code==='F8'&&buttonConfig){e.preventDefault();release();}});
+ return {
+   state,connect:()=>{if(stopped){stopped=false;connect();}},
+   stop:()=>{stopped=true;clearTimeout(retry);release();hideIncoming();ws?.close();selected=null;muted=false;audioEnabled=false;state.audio=false;ctx?.close().catch(()=>{});ctx=null;active=null;},
+   enable,release,
+   tune:id=>{if(state.connected){tuneRequest=id;send({type:'tune',channel:id});}},
+   leave:()=>{selected=null;send({type:'leave'});},
+   mute:()=>{muted=!muted;state.muted=muted;send({type:'mute',enabled:muted});if(muted)resetPlayback();report();},
+   bind:(btn,config)=>{
+     buttonConfig=btn?config:null;
+     if(!btn)return;
+     btn.addEventListener('pointerdown',e=>{if(e.button!==0)return;e.preventDefault();btn.setPointerCapture(e.pointerId);start(config());});
+     for(const type of ['pointerup','pointercancel','lostpointercapture'])btn.addEventListener(type,release);
+     btn.addEventListener('keydown',e=>{if(['Space','Enter'].includes(e.code)){e.preventDefault();if(!e.repeat)start(config());}});
+     btn.addEventListener('keyup',e=>{if(['Space','Enter'].includes(e.code)){e.preventDefault();release();}});
+   }
+ };
+}

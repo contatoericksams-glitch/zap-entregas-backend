@@ -4,17 +4,25 @@ const { createServer } = require('node:http');
 const { createHash } = require('node:crypto');
 const { WebSocket, WebSocketServer } = require('ws');
 const { openStorage } = require('./storage');
-let storage;
+const { openEvolution } = require('./evolution/http');
+const { addRadio } = require('./evolution/radio');
+let storage, evolution, upgradeV11;
 
 const peers = new Map();
 const limits = new Map();
 const accountLimits = new Map();
 const server = createServer((request, response) => {
+  if (evolution && (request.url === '/v11' || request.url.startsWith('/v11/'))) return evolution.handle(request,response);
   const health = request.url === '/health';
   response.writeHead(health ? 200 : 404, { 'Content-Type': 'application/json' });
   response.end(JSON.stringify(health ? { ok: true } : { error: 'not_found' }));
 });
-const radio = new WebSocketServer({ server, path: '/radio', maxPayload: 8192 });
+const radio = new WebSocketServer({ noServer: true, maxPayload: 8192 });
+server.on('upgrade',(r,s,h)=>{
+  if(r.url==='/radio') return radio.handleUpgrade(r,s,h,p=>radio.emit('connection',p,r));
+  if(r.url==='/v11/radio' && upgradeV11) return upgradeV11(r,s,h);
+  s.destroy();
+});
 
 function send(peer, message) {
   if (peer.readyState === WebSocket.OPEN) peer.send(JSON.stringify(message));
@@ -254,10 +262,15 @@ setInterval(() => {
   }
 }, 30000).unref();
 
-openStorage().then(database => {
-  storage = database;
-  server.listen(Number(process.env.PORT || 3000), '0.0.0.0');
-}).catch(() => {
+async function start(options = {}) {
+  storage = await openStorage(options);
+  evolution = await openEvolution(storage);
+  upgradeV11 = addRadio(evolution);
+  await new Promise((ok,fail)=>{server.once('error',fail);server.listen(options.port ?? Number(process.env.PORT || 3000), options.host || '0.0.0.0',ok);});
+  return {server,storage,evolution};
+}
+if (require.main === module) start().catch(() => {
   console.error('Could not start the radio database');
   process.exitCode = 1;
 });
+module.exports = { start };

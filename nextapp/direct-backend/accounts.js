@@ -64,7 +64,7 @@ async function openAccounts(pool, deliverEmail) {
     `, [tokenHash, purpose, radioId, email, passwordHash]).then(async result => {
       if (!result.rowCount) return;
       try {
-        await deliverEmail({ purpose, email, token });
+        await deliverEmail({ purpose, email, token, radioId });
       } catch (error) {
         await pool.query('DELETE FROM nextapp_email_tokens WHERE token_hash = $1', [tokenHash]);
         throw error;
@@ -112,7 +112,7 @@ async function openAccounts(pool, deliverEmail) {
       if (result.rowCount) await issue('reset', result.rows[0].radio_id, email, null);
       return true;
     },
-    async reset(token, password) {
+    async reset(token, password, revokeSessions = false) {
       if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{32}$/.test(token) || !validPassword(password)) return false;
       const result = await pool.query(`
         WITH consumed AS (
@@ -120,10 +120,15 @@ async function openAccounts(pool, deliverEmail) {
           WHERE token_hash = $1 AND purpose = 'reset' AND expires_at > now()
           RETURNING radio_id
         )
-        UPDATE nextapp_accounts SET password_hash = $2
-        FROM consumed WHERE nextapp_accounts.radio_id = consumed.radio_id
+        , changed AS (
+          UPDATE nextapp_accounts SET password_hash = $2
+          FROM consumed WHERE nextapp_accounts.radio_id = consumed.radio_id
+          RETURNING nextapp_accounts.radio_id
+        )
+        ${revokeSessions ? ', revoked AS (DELETE FROM nx11_session WHERE uid IN (SELECT radio_id FROM changed))' : ''}
+        SELECT radio_id FROM changed
       `, [sha(token), await hashPassword(password)]);
-      return result.rowCount === 1;
+      return revokeSessions ? result.rows[0]?.radio_id : result.rowCount === 1;
     }
   };
 }

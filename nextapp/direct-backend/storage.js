@@ -10,16 +10,17 @@ const schema = `
   )
 `;
 
-async function openStorage() {
+async function openStorage({deliverEmail, testPool} = {}) {
   const url = process.env.DATABASE_URL;
-  let byId, byCredential, insert, rename, accounts;
-  if (url) {
+  let byId, byCredential, insert, rename, accounts, pool, sqlite;
+  if (url || testPool) {
     const { Pool } = require('pg');
-    const pool = new Pool({ connectionString: url, max: 5, connectionTimeoutMillis: 5000 });
+    pool = testPool || new Pool({ connectionString: url, max: 5, connectionTimeoutMillis: 5000 });
     await pool.query(schema);
     pool.on('error', () => console.error('Database connection lost'));
-    if (process.env.NEXTAPP_MAIL_API_KEY && process.env.NEXTAPP_MAIL_FROM) {
-      accounts = await openAccounts(pool, async ({ purpose, email, token }) => {
+    {
+      accounts = await openAccounts(pool, deliverEmail || (async ({ purpose, email, token, radioId }) => {
+        if (!process.env.NEXTAPP_MAIL_API_KEY || !process.env.NEXTAPP_MAIL_FROM) throw new Error('Email delivery unavailable');
         const verify = purpose === 'verify';
         const response = await fetch('https://api.resend.com/emails', {
           method: 'POST',
@@ -32,11 +33,11 @@ async function openStorage() {
             from: process.env.NEXTAPP_MAIL_FROM,
             to: [email],
             subject: verify ? 'Confirme seu e-mail no NEXTAPP' : 'Recupere sua conta NEXTAPP',
-            text: 'Seu código NEXTAPP é ' + token + '. Ele expira em 20 minutos.'
+            text: 'Seu NEXT ID é ' + radioId + '. Seu código é ' + token + '. Ele expira em 20 minutos.'
           })
         });
         if (!response.ok) throw new Error('Email delivery unavailable');
-      });
+      }));
     }
     byId = async id => (await pool.query('SELECT id, name FROM radio WHERE id = $1', [id])).rows[0];
     byCredential = async key => (await pool.query(
@@ -46,7 +47,7 @@ async function openStorage() {
     rename = (id, name) => pool.query('UPDATE radio SET name = $2 WHERE id = $1', [id, name]);
   } else {
     const { DatabaseSync } = require('node:sqlite');
-    const database = new DatabaseSync(process.env.NEXTAPP_DB || 'nextapp.sqlite');
+    const database = sqlite = new DatabaseSync(process.env.NEXTAPP_DB || 'nextapp.sqlite');
     database.exec(schema);
     const findId = database.prepare('SELECT id, name FROM radio WHERE id = ?');
     const findCredential = database.prepare('SELECT id, name FROM radio WHERE credential = ?');
@@ -58,7 +59,7 @@ async function openStorage() {
     rename = (id, name) => update.run(name, id);
   }
   return {
-    accounts,
+    accounts: process.env.NEXTAPP_MAIL_API_KEY && process.env.NEXTAPP_MAIL_FROM ? accounts : undefined, verifiedAccounts: accounts, pool, sqlite,
     byId,
     byCredential,
     rename,
