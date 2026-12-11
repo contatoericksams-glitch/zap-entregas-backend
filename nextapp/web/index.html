@@ -9,6 +9,7 @@
 <title>Nextapp</title>
 <main>
   <header><img src="./nextapp_logo.webp" alt="Nextapp" width="185"><button id="install">Instalar</button></header>
+  <button id="open-account" type="button">Minha conta</button>
   <section class="card identity"><div>Seu ID de rádio<strong id="id">—</strong></div><button id="share" disabled>Compartilhar</button></section>
   <form id="search" aria-label="Buscar contato">
     <input id="target" placeholder="Digite o ID de rádio" aria-label="ID de rádio" inputmode="numeric" pattern="[1-9][0-9]{4}" maxlength="5" required>
@@ -32,6 +33,34 @@
   <p><strong>iPhone:</strong> abra o link no Safari e toque em <strong>Compartilhar → Adicionar à Tela de Início</strong>.</p>
   <p>Se estiver no WhatsApp, use o menu para abrir no navegador. Você também pode copiar o link e colar no Chrome ou no Safari.</p>
   <form method="dialog"><button autofocus>Fechar</button></form>
+</dialog>
+<dialog id="account-dialog" aria-labelledby="account-title">
+  <h2 id="account-title">Minha conta NEXTAPP</h2>
+  <form id="account-form" style="display:grid">
+    <label for="account-action">Ação</label>
+    <select name="action" id="account-action">
+      <option value="login">Entrar com NEXT ID</option>
+      <option value="register">Cadastrar e-mail neste ID</option>
+      <option value="verify">Confirmar e-mail</option>
+      <option value="recover">Pedir código de recuperação</option>
+      <option value="reset">Definir nova senha</option>
+    </select>
+    <label data-actions="login">NEXT ID
+      <input name="id" inputmode="numeric" pattern="[1-9][0-9]{4}" maxlength="5" required>
+    </label>
+    <label data-actions="register recover" hidden>E-mail
+      <input name="email" type="email" autocomplete="email" maxlength="254" disabled required>
+    </label>
+    <label data-actions="verify reset" hidden>Código do e-mail
+      <input name="token" autocomplete="one-time-code" minlength="32" maxlength="32" disabled required>
+    </label>
+    <label data-actions="login register reset">Senha
+      <input name="password" type="password" autocomplete="current-password" minlength="12" maxlength="256" required>
+    </label>
+    <button id="account-submit">Continuar</button>
+    <p id="account-status" role="status"></p>
+  </form>
+  <form method="dialog"><button>Fechar</button></form>
 </dialog>
 <script type="module" src="./app.js"></script>
 </html>
