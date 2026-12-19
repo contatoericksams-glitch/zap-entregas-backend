@@ -41,11 +41,11 @@ function memoryDb() {
 }
 test("webhook: sends two pin cards, deduplicates delivery and quotes only confirmed short routes",async()=>{
   const db=memoryDb(), outgoing=[], routes=[], handlers=new Map();
-  let n=0,distance=45100;
+  let n=0,distance=45100,duration=600;
   const express=Object.assign(()=>({use(){},get(k,h){handlers.set("GET "+k,h)},post(k,h){handlers.set("POST "+k,h)},listen(){}}),{static(){},json(){}});
   const secret="local-only-test-secret";
   const fixtureEnv={META_APP_SECRET:secret,META_PHONE_NUMBER_ID:"test-channel",META_ACCESS_TOKEN:"test-only",WA_VERIFY_TOKEN:"test-verify",SUPABASE_URL:"http://127.0.0.1",SUPABASE_SERVICE_ROLE_KEY:"fixture"};
-  const mocks={express,"@supabase/supabase-js":{createClient:()=>db},"./driver_pilot":{createDriverPilot:()=>({handleDriverMessage:async()=>null})},"./flow":{createPassengerFlow:(supabase,onQuote)=>createPassengerFlow(supabase,onQuote,{routeFor:async(a,b)=>{routes.push([a,b]);return {distance,duration:600}}})}};
+  const mocks={express,"@supabase/supabase-js":{createClient:()=>db},"./driver_pilot":{createDriverPilot:()=>({handleDriverMessage:async()=>null})},"./flow":{createPassengerFlow:(supabase,onQuote)=>createPassengerFlow(supabase,onQuote,{routeFor:async(a,b)=>{routes.push([a,b]);return {distance,duration}}})}};
   vm.runInNewContext(readFileSync(join(__dirname,"server.js"),"utf8"),{
     __dirname,Buffer,AbortSignal,console,process:{env:fixtureEnv},
     require:(id)=>Object.hasOwn(mocks,id)?mocks[id]:require(id),
@@ -73,7 +73,14 @@ test("webhook: sends two pin cards, deduplicates delivery and quotes only confir
   await run(point(-24.724,-53.742),{id:"test-pickup"});
   assert.equal(outgoing.length,count);
   assert.match((await run(button(pickup.id))).text.body,/Embarque confirmado/);
-  await run(point(-24.732,-53.752));
+  // With no verified catalog pin, a named place cannot lead directly to a fare.
+  const unverified=await run(txt("UPA Toledo"));
+  assert.match(unverified.text.body,/Toque em 📎 Localização.*Nenhuma tarifa foi calculada/s);
+  assert.equal(routes.length,0);
+  assert.equal(db.tables.get("nave_wa_ride_requests")[0].destination_lat??null,null);
+  // Fictional coordinates: tests the UI contract, not the location of any UPA.
+  await run({...point(-24.732,-53.752),location:{...point(-24.732,-53.752).location,name:"UPA Toledo (pino fictício de teste)"}});
+  assert.match(outgoing.at(-2).location.address,/UPA Toledo \(pino fictício de teste\)/);
   const [destination,correct]=verifyPin();
   assert.deepEqual([destination.title,correct.title],["Confirmar","Corrigir"]);
   assert.equal(routes.length,0);
@@ -85,13 +92,13 @@ test("webhook: sends two pin cards, deduplicates delivery and quotes only confir
   const [replacement]=verifyPin();
   assert.match((await run(button(destination.id))).text.body,/mais recente/);
   assert.equal(routes.length,1);
-  distance=2200;
+  distance=3915;duration=300;
   const quote=await run(button(replacement.id));
-  assert.match(quote.text.body,/SIMULAÇÃO DE TARIFA.*2,2 km/s);
+  assert.match(quote.text.body,/SIMULAÇÃO DE TARIFA.*3,9 km.*5 min.*10,96/s);
   const row=db.tables.get("nave_wa_ride_requests")[0];
   assert.ok(row.pickup_confirmed_at&&row.destination_confirmed_at);
   const result=await run(txt("1"));
   assert.match(result.text.body,/Demonstração concluída/);
-  assert.equal(row.fare_quote_cents,913);
+  assert.equal(row.fare_quote_cents,1096);
   assert.equal(row.quote_is_test_only,true);
 });
