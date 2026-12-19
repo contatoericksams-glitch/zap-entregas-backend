@@ -8,7 +8,7 @@ const categoryRates = Object.freeze({
   navegator: { base: 7.2, km: 3.4, min: 0.55 },
 });
 const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
-const {createAddressLookup} = require("./address-lookup");
+const {namedArea, createPrivateLookup, fromRow, confirmationCard, pointCommand} = require("./point-confirmation");
 const locks = new Map();
 const welcome = "Olá! ⚡ Bem-vindo à NAVE. VAI SAIR? VAI DE NAVE.\n\nEstamos em TESTES, sem corridas reais.\nResponda *1* para simular uma corrida 100% elétrica.\nDigite *PARAR* para não receber comunicados.";
 
@@ -38,15 +38,16 @@ async function getJson(url, headers, ms) {
   if (!response.ok) throw new Error("External route provider unavailable: " + response.status);
   return response.json();
 }
-const lookupAddress = createAddressLookup({getJson, insideTestArea});
+const lookupAddress = createPrivateLookup({baseUrl:process.env.NAVE_PILOT_PRIVATE_GEOCODER_URL, getJson, insideTestArea});
+const maxPilotRouteMeters=35000;
 
-async function pointFor(message) {
+async function pointFor(message, lookup = lookupAddress) {
   const loc = locationFrom(message);
   if (loc) return loc;
   if (message.type !== "text") return null;
   const label = clean(message.text?.body);
   if (label.length < 5) return null;
-  return lookupAddress(label);
+  return lookup ? lookup(label) : null;
 }
 async function getRoute(a, b) {
   const url = "https://router.project-osrm.org/route/v1/driving/" +
@@ -77,7 +78,7 @@ function categoryCode(text) {
   if (s === "4" || s === "navegator") return "navegator";
   return null;
 }
-function createPassengerFlow(supabase, onTestQuote) {
+function createPassengerFlow(supabase, onTestQuote, {resolve=(message)=>pointFor(message), routeFor=getRoute}={}) {
   async function updateState(contactId, step, requestId) {
     errorCheck(await supabase.from("nave_wa_conversation_states").upsert({
       contact_id: contactId, request_id: requestId || null, step,
@@ -175,36 +176,72 @@ function createPassengerFlow(supabase, onTestQuote) {
         await updateState(contactId, "idle", null);
         return "NAVE ⚡ Sua simulação expirou. Envie *1* para começar novamente.";
       }
-      let point;
-      try { point = await pointFor(message); }
-      catch (_) { return "NAVE ⚡ A busca automática de endereços não respondeu. Seu teste continua na mesma etapa. Para informar o local, toque em 📎 *Localização*, busque o destino no mapa e envie o ponto escolhido (não a localização atual). Digite CANCELAR apenas se quiser encerrar."; }
-      if (!point || !insideTestArea(point.lat, point.lng)) {
-        return "NAVE ⚡ Não consegui localizar esse endereço com segurança. Envie um *ponto do mapa* pelo WhatsApp: 📎 Localização → pesquise o destino → selecione o local. Não envie sua localização atual como destino. Seu teste continua nesta etapa.";
-      }
-      if (state.step === "awaiting_pickup") {
+      if (state.step === "awaiting_destination" && !req.pickup_confirmed_at) {
         errorCheck(await supabase.from("nave_wa_ride_requests").update({
-          pickup_label: point.label, pickup_lat: point.lat, pickup_lng: point.lng,
-          updated_at: new Date().toISOString(),
-        }).eq("id", req.id), "save_pickup");
-        await updateState(contactId, "awaiting_destination", req.id);
-        return "📍 Embarque anotado: " + point.label + "\n\n*2/3 — Destino*\nAgora envie a localização do destino ou digite o endereço com a cidade.\n\n*TESTE*, sem corrida real.";
+          pickup_label:null,pickup_lat:null,pickup_lng:null,
+          destination_label:null,destination_lat:null,destination_lng:null,
+          route_distance_m:null,route_duration_s:null,updated_at:new Date().toISOString(),
+        }).eq("id",req.id).eq("status","draft"),"restart_unconfirmed_pickup");
+        await updateState(contactId,"awaiting_pickup",req.id);
+        return "NAVE ⚡ Antes de cotar, precisamos confirmar o embarque. Envie o pino do embarque.";
       }
-      if (!req.pickup_lat || !req.pickup_lng) {
-        await updateState(contactId, "awaiting_pickup", req.id);
-        return "NAVE ⚡ Precisamos confirmar seu embarque. Envie a localização ou o endereço completo.";
+      const phase = state.step === "awaiting_pickup" ? "pickup" : "destination";
+      const previous = fromRow(req,phase);
+      const answer = pointCommand(message,req,phase,previous);
+      if (answer === "stale") return "Este botão ou código não é do ponto atual. Use a confirmação mais recente.";
+      if (answer === "no") {
+        errorCheck(await supabase.from("nave_wa_ride_requests").update({
+          [phase+"_label"]:null,[phase+"_lat"]:null,[phase+"_lng"]:null,
+          [phase+"_confirmed_at"]:null,route_distance_m:null,route_duration_s:null,
+          updated_at:new Date(Math.max(Date.now(),(Date.parse(req.updated_at)||0)+1)).toISOString(),
+        }).eq("id",req.id).eq("status","draft"),"clear_unconfirmed_point");
+        return "Pode enviar o novo pino ou o endereço completo com cidade. Nenhuma tarifa foi calculada.";
       }
+      if (answer !== "yes") {
+        if (message.type === "interactive" || /^(sim|nao|confirmar|corrigir)$/.test(cmd)) {
+          return previous ? confirmationCard(req,phase,previous) : "Envie o ponto para validar primeiro.";
+        }
+        if (message.type === "text" && !namedArea(text)) {
+          return "Qual é a cidade ou distrito desse endereço? Digite o endereço completo com cidade ou envie um pino pelo WhatsApp.";
+        }
+        let point;
+        try { point=await resolve(message); }
+        catch (_) { return "Não consegui verificar o endereço agora. Envie um pino pelo WhatsApp."; }
+        if (!point || !insideTestArea(point.lat,point.lng)) {
+          return "Não consegui identificar um ponto único e seguro. Toque em 📎 Localização e envie o pino certo. Nenhuma tarifa foi calculada.";
+        }
+        const saved=errorCheck(await supabase.from("nave_wa_ride_requests").update({
+          [phase+"_label"]:point.label,[phase+"_lat"]:point.lat,[phase+"_lng"]:point.lng,
+          [phase+"_confirmed_at"]:null,route_distance_m:null,route_duration_s:null,
+          updated_at:new Date(Math.max(Date.now(),(Date.parse(req.updated_at)||0)+1)).toISOString(),
+        }).eq("id",req.id).eq("status","draft").select("id,updated_at").single(),"save_pending_point");
+        return confirmationCard(saved,phase,point);
+      }
+      if (phase === "pickup") {
+        errorCheck(await supabase.from("nave_wa_ride_requests").update({
+          pickup_confirmed_at:new Date().toISOString(),updated_at:new Date().toISOString(),
+        }).eq("id",req.id).eq("status","draft"),"confirm_pickup");
+        await updateState(contactId,"awaiting_destination",req.id);
+        return "✅ Embarque confirmado. Agora envie o destino com a cidade ou o pino do destino.";
+      }
+      const pickup=fromRow(req,"pickup"),point=previous;
       let route;
       try {
-        route = await getRoute({ lat: Number(req.pickup_lat), lng: Number(req.pickup_lng) }, point);
+        if(!pickup||!point||!insideTestArea(pickup.lat,pickup.lng)||!insideTestArea(point.lat,point.lng))throw Error("Invalid points");
+        route=await routeFor(pickup,point);
+        if(!Number.isFinite(route?.distance)||route.distance<100||!Number.isFinite(route.duration)||route.duration<15)throw Error("Invalid route");
       } catch (_) {
-        return "NAVE ⚡ Encontrei o destino, mas o cálculo da rota de demonstração está indisponível. Tente novamente ou digite *CANCELAR*. Nenhuma corrida foi solicitada.";
+        return "Não consegui calcular uma rota confiável agora. Use a última confirmação pra tentar de novo ou corrija o pino. Nenhuma tarifa foi calculada.";
+      }
+      if(route.distance>maxPilotRouteMeters){
+        return "⚠️ A rota encontrada deu "+(route.distance/1000).toFixed(1).replace(".",",")+" km, acima do limite deste piloto. Não vou calcular tarifa. Digite *REINICIAR* para conferir os dois pinos.";
       }
       errorCheck(await supabase.from("nave_wa_ride_requests").update({
-        destination_label: point.label, destination_lat: point.lat, destination_lng: point.lng,
-        route_distance_m: route.distance, route_duration_s: route.duration,
-        updated_at: new Date().toISOString(),
-      }).eq("id", req.id), "save_route");
-      await updateState(contactId, "awaiting_category", req.id);
+        destination_confirmed_at:new Date().toISOString(),
+        route_distance_m:route.distance,route_duration_s:route.duration,
+        updated_at:new Date().toISOString(),
+      }).eq("id",req.id).eq("status","draft"),"save_confirmed_route");
+      await updateState(contactId,"awaiting_category",req.id);
       const c = errorCheck(await supabase.from("nave_ride_categories")
         .select("code,title,electric_only,booking_enabled").eq("electric_only",true)
         .eq("visible_in_preview", true).order("display_order"), "get_categories");
@@ -222,7 +259,7 @@ function createPassengerFlow(supabase, onTestQuote) {
     }
     if (state?.step === "awaiting_category") {
       const req = await loadRequest(state, contactId);
-      if (!req || !req.route_distance_m || !req.route_duration_s) {
+      if (!req || !req.pickup_confirmed_at || !req.destination_confirmed_at || !req.route_distance_m || !req.route_duration_s || req.route_distance_m>maxPilotRouteMeters) {
         await updateState(contactId, "idle", null);
         return "NAVE ⚡ Sua simulação expirou. Envie *1* para recomeçar.";
       }
@@ -265,3 +302,4 @@ function createPassengerFlow(supabase, onTestQuote) {
   };
 }
 module.exports = { createPassengerFlow };
+
