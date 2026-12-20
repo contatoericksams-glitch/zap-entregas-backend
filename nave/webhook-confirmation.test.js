@@ -98,7 +98,7 @@ test("webhook: sends two pin cards, deduplicates delivery and quotes only confir
   assert.equal(routes.length,1);
   distance=3915;duration=300;
   const quote=await run(button(replacement.id));
-  assert.match(quote.text.body,/5 Star \| Primeira Classe.*3,9 km.*5 min.*10,96/s);
+  assert.match(quote.text.body,/Primeira Classe.*3,9 km.*5 min.*10,96/s);
   const row=db.tables.get("nave_wa_ride_requests")[0];
   assert.ok(row.pickup_confirmed_at&&row.destination_confirmed_at);
   assert.match(quote.text.body,/Nenhuma corrida foi reservada/);

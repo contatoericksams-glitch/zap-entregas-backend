@@ -4,7 +4,7 @@ const assert=require("node:assert/strict");
 const {createRouteClient,quoteCents,title}=require("./primeira-classe");
 const {createPassengerFlow}=require("./flow");
 test("single approved class and no premature rounding",()=>{
- assert.equal(title,"5 Star | Primeira Classe");
+ assert.equal(title,"Primeira Classe");
  assert.equal(quoteCents({distance:1000,duration:60}),535);
  assert.equal(quoteCents({distance:3915,duration:300}),1096);
  for(const distance of [-1,Infinity,2.1,"3915"]) assert.throws(()=>quoteCents({distance,duration:300}));

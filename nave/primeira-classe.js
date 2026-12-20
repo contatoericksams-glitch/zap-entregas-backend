@@ -1,7 +1,7 @@
 "use strict";
 
 // Approved tariff: integer numerator in sub-cent units, rounded once.
-const title="5 Star | Primeira Classe";
+const title="Primeira Classe";
 const rates=Object.freeze({baseCents:350,perKmCents:165,perMinuteCents:20});
 function quoteCents({distance,duration} = {}) {
   if (!Number.isSafeInteger(distance) || !Number.isSafeInteger(duration) ||
@@ -18,7 +18,7 @@ function createRouteClient(endpoint, getJson) {
     if (![a.lat,a.lng,b.lat,b.lng].every(Number.isFinite)) throw Error("Invalid pins");
     const url=new URL("route/v1/driving/"+[a,b].map(p=>p.lng+","+p.lat).join(";"),base);
     url.searchParams.set("overview","false");url.searchParams.set("steps","false");
-    const response=await getJson(url.toString(),{"User-Agent":"NAVE-5-Star"},8000);
+    const response=await getJson(url.toString(),{"User-Agent":"NAVE-Primeira-Classe"},8000);
     const first=response?.routes?.[0];
     if(response?.code!=="Ok" || !Number.isFinite(first?.distance)||!Number.isFinite(first?.duration)) throw Error("No validated route");
     return {distance:Math.round(first.distance),duration:Math.round(first.duration)};

@@ -1,4 +1,4 @@
-# NAVE: 5 Star | Primeira Classe
+# NAVE: Primeira Classe
 
 Candidate for the existing WhatsApp service; no new number or Meta configuration.
 Offers an estimate only after the customer has confirmed both pins. The one

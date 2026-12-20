@@ -5,7 +5,7 @@ const {title,quoteCents,createRouteClient} = require("./primeira-classe");
 const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const {namedArea, createPrivateLookup, fromRow, confirmationCard, pointCommand} = require("./point-confirmation");
 const locks = new Map();
-const welcome = "Olá! ⚡ NAVE 5 Star | Primeira Classe. Envie *COTAR* para consultar o preço. A cotação não reserva uma corrida. Digite *PARAR* para não receber comunicados.";
+const welcome = "Olá! ⚡ NAVE Primeira Classe. Envie *COTAR* para consultar o preço. A cotação não reserva uma corrida. Digite *PARAR* para não receber comunicados.";
 
 function clean(text) {
   return String(text || "").trim().slice(0, 300);
@@ -72,7 +72,7 @@ function createPassengerFlow(supabase, {resolve=(message)=>pointFor(message), ro
       .insert({ passenger_contact_id: contactId, status: "draft", quote_is_test_only: true })
       .select("id").single(), "create_test_request");
     await updateState(contactId, "awaiting_pickup", record.id);
-    return "NAVE ⚡ Vamos consultar o preço da 5 Star | Primeira Classe.\n\n*1/3 — Embarque*\nEnvie sua *localização pelo WhatsApp* (clipe 📎 → Localização) ou digite o endereço completo com cidade.\n\nÁrea de teste: Oeste do Paraná.\nDigite *CANCELAR* a qualquer momento.";
+    return "NAVE ⚡ Vamos consultar o preço da Primeira Classe.\n\n*1/3 — Embarque*\nEnvie sua *localização pelo WhatsApp* (clipe 📎 → Localização) ou digite o endereço completo com cidade.\n\nÁrea de teste: Oeste do Paraná.\nDigite *CANCELAR* a qualquer momento.";
   }
   async function loadRequest(state, contactId) {
     if (!state?.request_id) return null;

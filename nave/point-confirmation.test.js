@@ -44,7 +44,7 @@ test("keeps both confirmations mandatory; rejects a stale button; blocks 45.1 km
  assert.match(await send(btn(candidate.buttons[0].id)),/mais recente/);
  const replacement=await send(path(-24.733,-53.75,"Destino corrigido"));
  meter=2200;
- assert.match(await send(btn(replacement.buttons[0].id)),/5 Star \| Primeira Classe/);
+ assert.match(await send(btn(replacement.buttons[0].id)),/Primeira Classe/);
  assert.equal(calls,2);
  assert.equal(db.tables.nave_wa_ride_requests[0].route_distance_m,2200);
  assert.equal(db.tables.nave_wa_ride_requests[0].status,"draft");
