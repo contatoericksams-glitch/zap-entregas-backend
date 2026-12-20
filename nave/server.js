@@ -19,9 +19,26 @@ const config = {
   graphVersion: process.env.META_GRAPH_VERSION || "v26.0",
   supabaseUrl: process.env.SUPABASE_URL || "",
   supabaseServiceRole: process.env.SUPABASE_SERVICE_ROLE_KEY || "",
+  labWaba: process.env.NAVE_LAB_WABA_ID || "",
+  labPhoneId: process.env.NAVE_LAB_PHONE_ID || "",
+  labRecipient: process.env.NAVE_LAB_RECIPIENT || "",
+  labProject: process.env.NAVE_LAB_SUPABASE_REF || "",
 };
 
-const supabase = config.supabaseUrl && config.supabaseServiceRole
+// This branch fails closed unless the deployment is explicitly a WhatsApp lab.
+const numericId = value => /^[1-9][0-9]{5,24}$/.test(value);
+function labConfigMatches() {
+  if (!numericId(config.labWaba) || !numericId(config.labPhoneId) ||
+      config.phoneNumberId !== config.labPhoneId || !/^[1-9][0-9]{7,14}$/.test(config.labRecipient) ||
+      !/^[a-z0-9]{20}$/.test(config.labProject)) return false;
+  try {
+    const url = new URL(config.supabaseUrl);
+    return url.origin === "https://" + config.labProject + ".supabase.co" &&
+      url.pathname === "/" && !url.search && !url.hash && !url.username && !url.password;
+  } catch (_) { return false; }
+}
+const isolatedLabConfigured = labConfigMatches();
+const supabase = isolatedLabConfigured && config.supabaseUrl && config.supabaseServiceRole
   ? createClient(config.supabaseUrl, config.supabaseServiceRole, {
     auth: { persistSession: false, autoRefreshToken: false },
   })
@@ -41,11 +58,12 @@ app.get("/healthz", (_req, res) => res.status(200).json({
   service: "nave-whatsapp",
   running: true,
   integrationReady: canReceive(),
+  isolatedLabConfigured,
   commercialRidesEnabled: false,
 }));
 
 app.get("/webhook", (req, res) => {
-  if (!config.verifyToken) return res.sendStatus(503);
+  if (!canReceive()) return res.sendStatus(503);
   const mode = req.query["hub.mode"];
   const token = req.query["hub.verify_token"];
   const challenge = req.query["hub.challenge"];
@@ -69,6 +87,9 @@ function userPhone(from) {
 }
 
 async function sendWhatsAppMessage(to, message) {
+  if (!isolatedLabConfigured || String(to).replace(/^\+/, "") !== config.labRecipient) {
+    throw new Error("Lab-only recipient is required");
+  }
   const menu = message && typeof message === "object" && (message.kind === "pilot_availability_menu" || message.kind === "pilot_offer_card" || message.kind === "pilot_point_confirmation");
   const base = { messaging_product: "whatsapp", recipient_type: "individual", to };
   const textPayload = { ...base, type: "text", text: {
@@ -116,12 +137,13 @@ async function sendWhatsAppMessage(to, message) {
 
 async function processWebhook(payload) {
   for (const entry of payload.entry || []) {
+    if (entry.id !== config.labWaba) continue;
     for (const change of entry.changes || []) {
       const value = change.value || {};
       if (value.metadata?.phone_number_id !== config.phoneNumberId) continue;
       for (const message of value.messages || []) {
         const from = userPhone(message.from);
-        if (!from || !message.id) continue;
+        if (!from || message.from !== config.labRecipient || !message.id) continue;
 
         const { data: contact, error: contactError } = await supabase
           .from("nave_wa_contacts").upsert(
