@@ -1,0 +1,91 @@
+"use strict";
+const assert=require("node:assert/strict");
+const {test}=require("node:test");
+const {createFullAiPilot}=require("./full-ai-pilot");
+const owner="10000000000";
+const started=Date.UTC(2026,11,20,20);
+function fixture(){
+ let i=0,at=started,providerCalls=0;
+ const messages=[];
+ const handle=createFullAiPilot({now:()=>at,env:{NAVE_FULL_AI_TEST:"true",NAVE_AI_CONTEXTUAL_PREVIEW:"true",NAVE_AI_TEST_WA_ID:owner,NAVE_AI_TEST_EXPIRES_AT:new Date(started+60000).toISOString(),OPENAI_API_KEY:"synthetic"},fetcher:()=>{providerCalls++;throw Error("External access unavailable");}});
+ return {messages,advance:()=>at+=61000,calls:()=>providerCalls,async say(text,{sender=owner,id=String(++i)}={}){
+  const consumed=await handle("+"+sender,{id,type:"text",text:{body:text}},async body=>messages.push(body));
+  return consumed?messages.at(-1):null;
+ }};
+}
+test("street lookup, two places together, correction and one confirmation through arrival",async()=>{
+ const f=fixture();
+ const start=await f.say("Boa tarde, quero ir da Rua Barão do Rio Branco 2526 Centro Toledo pro Max Atacadista");
+ assert.match(start,/Boa tarde! Embarque:.*2526.*Centro, Toledo/);
+ assert.match(start,/Destino: Max Atacadista/);
+ assert.doesNotMatch(start,/R\$|Rafael|responda/i);
+ const clarified=await f.say("Troca pra Prefeitura");
+ assert.match(clarified,/embarque ou o destino/);
+ const correction=await f.say("Na verdade, pro Poupatempo");
+ assert.match(correction,/Embarque:.*2526.*Centro, Toledo/);
+ assert.match(correction,/Destino: Poupatempo.*2451/);
+ assert.doesNotMatch(correction,/Max Atacadista|R\$/);
+ assert.match(await f.say("Isso mesmo"),/R\$ 14,00/);
+ assert.doesNotMatch(await f.say("Pode chamar?"),/Rafael/);
+ assert.match(await f.say("Manda vir"),/Rafael aceitou/);
+ assert.doesNotMatch(await f.say("Rafael chegou?"),/A sua nave chegou/);
+ assert.match(await f.say("Rafael chegou"),/A sua nave chegou\. Rafael/);
+ assert.equal(f.calls(),0);
+});
+test("natural alternatives preserve role order; unknown address not invented",async()=>{
+ for(const opener of ["Me pega na Rodoviária e me leva pro Max Atacadista","Quero ir ao Max, saindo da Rodoviária","Tô na Rodoviária, quero ir pro Max","Me pega na Rodoviária mas troca o destino pro Max"]){
+   const f=fixture();
+   assert.match(await f.say(opener),/Embarque: Rodoviária[^\n]+\nDestino: Max/);
+   const body=await f.say("troca só o embarque pra Rua Barão do Rio Branco 999999 Toledo");
+   assert.match(body,/Não achei esse número/);
+   assert.match(body,/Destino mantido: Max/);
+   assert.doesNotMatch(await f.say("Sim"),/R\$/);
+ }
+});
+test("single-route preview is private, duplicate id does not send twice, expiry falls through",async()=>{
+ const f=fixture();
+ assert.equal(await f.say("boa tarde",{sender:"10000000001"}),null);
+ assert.match(await f.say("Boa tarde!",{id:"duplicate"}),/Boa tarde!/);
+ await f.say("Boa tarde!",{id:"duplicate"});
+ assert.equal(f.messages.length,1);
+ f.advance();
+ assert.equal(await f.say("oi"),null);
+});
+test("real API shape at greeting, external payload carries no identifiers or typed address, output cannot claim an arrival",async()=>{
+ const out=[], calls=[];
+ const handle=createFullAiPilot({now:()=>started,env:{NAVE_FULL_AI_TEST:"true",NAVE_AI_CONTEXTUAL_PREVIEW:"true",NAVE_AI_CONTEXTUAL_MODEL:"true",NAVE_AI_TEST_WA_ID:owner,NAVE_AI_TEST_EXPIRES_AT:new Date(started+60000).toISOString(),OPENAI_API_KEY:"synthetic"},logger:{info(){},warn(){}},fetcher:async(url,opts)=>{
+  assert.equal(url,"https://api.openai.com/v1/responses");
+  assert.doesNotMatch(opts.body,/Barão|Branco|2526|10000000000|example.com/i);
+  const payload=JSON.parse(opts.body);
+  assert.equal(payload.store,false);calls.push(payload);
+  const action={action:"none",pickup:"NONE",destination:"NONE",ack:calls.length===1?"Boa tarde! Tudo bem por aqui.":"O motorista chegou."};
+  return {ok:true,json:async()=>({status:"completed",output:[{role:"assistant",type:"message",content:[{type:"output_text",text:JSON.stringify(action)}]}]})};
+ }});
+ const run=(id,body)=>handle("+"+owner,{id,type:"text",text:{body}},async msg=>out.push(msg));
+ await run("1","Boa tarde! Tudo bem?");
+ await run("2","Tô na Rua Barão do Rio Branco 2526 Centro Toledo, quero ir pro Max");
+ assert.equal(calls.length,2);
+ assert.match(out[0],/Boa tarde! Tudo bem por aqui/);
+ assert.match(out[1],/Embarque:.*2526.*\nDestino: Max/);
+ assert.doesNotMatch(out[1],/motorista chegou/i);
+});
+test("dispatch schedules one automatic arrival and cancellation prevents it", async()=>{
+ for(const cancel of [false,true]){
+ const out=[],timers=[];
+ const handle=createFullAiPilot({now:()=>started,schedule:(run,ms)=>{assert.equal(ms,8000);timers.push(run)},env:{
+  NAVE_FULL_AI_TEST:"true",NAVE_AI_CONTEXTUAL_PREVIEW:"true",NAVE_AI_CONTEXTUAL_MODEL:"true",NAVE_AI_CONTEXTUAL_AUTO_ARRIVAL:"true",NAVE_AI_TEST_WA_ID:owner,
+  NAVE_AI_TEST_EXPIRES_AT:new Date(started+60000).toISOString(),OPENAI_API_KEY:"synthetic",
+ },logger:{warn(){}},fetcher:async()=>({ok:false})});
+ const run=(id,body)=>handle("+"+owner,{id,type:"text",text:{body}},async msg=>out.push(msg));
+ await run("1","Tô na Rodoviária, quero ir pro Max");
+ await run("2","Isso mesmo");
+ await run("3","Pode chamar");
+ await run("3","Pode chamar");
+ assert.equal(timers.length,1);
+ assert.match(out.at(-1),/Rafael aceitou/);
+ if(cancel)await run("4","Cancela a corrida");
+ timers[0]();
+ await run("5","Oi");
+ assert.equal(out.filter(r=>r.includes("A sua nave chegou")).length,cancel?0:1);
+ }
+});

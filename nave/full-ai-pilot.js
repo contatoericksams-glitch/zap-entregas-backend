@@ -162,12 +162,15 @@ function aiPilotConfigured(env,at=Date.now()) {
   return env.NAVE_FULL_AI_TEST==="true" && /^[1-9]\d{7,14}$/.test(String(env.NAVE_AI_TEST_WA_ID??""))
     && Boolean(env.OPENAI_API_KEY) && Date.parse(env.NAVE_AI_TEST_EXPIRES_AT??"")>at;
 }
-function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.now,logger=console,timeoutMs=3500}={}) {
+function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.now,logger=console,timeoutMs=3500,schedule=setTimeout}={}) {
   const sender=String(env.NAVE_AI_TEST_WA_ID??"");
   const enabled=env.NAVE_FULL_AI_TEST==="true"&&/^[1-9]\d{7,14}$/.test(sender);
   const maxConfigured=Number(env.NAVE_AI_TEST_MAX_CALLS??12);
   const max=Number.isInteger(maxConfigured)&&maxConfigured>=9&&maxConfigured<=15?maxConfigured:12;
   const duration=25*60*1000;
+  const preview=env.NAVE_AI_CONTEXTUAL_PREVIEW==="true"?require("./contextual-preview").contextual:null;
+  const natural=preview&&env.NAVE_AI_CONTEXTUAL_MODEL==="true"?require("./natural-turn"):null;
+  let previous=null;
   let session=null,queue=Promise.resolve(),calls=0,released=false;
   const seen=new Map();
   let fixedDeadline=null;
@@ -200,12 +203,64 @@ function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.no
       return null;
     }
   };
+  async function talk(raw, context){
+    if(!natural||!raw||calls>=max||now()>=fixedDeadline)return null;
+    const sentence=natural.safeTurn(raw);
+    if(!sentence||!sentence.replace(/XX|\W/g,""))return null;
+    calls++;
+    try{
+      const resp=await fetcher(endpoint,{
+        method:"POST",redirect:"error",signal:AbortSignal.timeout(timeoutMs),
+        headers:{Authorization:"Bearer "+env.OPENAI_API_KEY,"Content-Type":"application/json"},
+        body:JSON.stringify(natural.turnInput(context.phase,sentence,Boolean(context.pickup),Boolean(context.destination),previous))
+      });
+      const turn=resp.ok?natural.validateTurn(await resp.json()):null;
+      previous=sentence;
+      if(turn)logger.info?.("NAVE contextual pilot model reply accepted");
+      else logger.warn("NAVE contextual pilot model reply unavailable");
+      return turn?{...turn,sentence}:null;
+    }catch{logger.warn("NAVE contextual pilot model reply unavailable");return null;}
+  }
   const label=(body,model=false)=>"*SIMULAÇÃO NAVE*"+(model?" · IA":" · resposta local")+"\n"+body;
   async function classify(message) {
     const raw=message.type==="text"&&typeof message.text?.body==="string"?message.text.body:"";
     const small=raw.length<=200?normalize(raw):"";
     const start=small==="teste ia";
-    if(released&&!start)return null;
+    if(released&&(preview||!start))return null;
+    if(preview){
+      if(!Number.isFinite(sessionEndsAt)||now()>=sessionEndsAt)return null;
+      if(!env.OPENAI_API_KEY)return null;
+      if(session?.phase==="ended"&&small==="cotar"){released=true;return null;}
+      const first=!session;
+      if(!session){fixedDeadline=Math.min(now()+duration,sessionEndsAt);session={phase:"intake",hint:{},rideId:1};}
+      if(now()>=fixedDeadline)return null;
+      const valid=raw.length>0&&raw.length<=240&&!/[<>]/.test(raw);
+      const spoken=valid?await talk(raw,session):null;
+      if(now()>=fixedDeadline)return null;
+      let draft={...session,hint:{...session.hint}};
+      let text=valid?preview(draft,raw):"Pode me mandar o embarque e o destino por escrito?";
+      const untouched=draft.phase===session.phase&&draft.pickup===session.pickup&&draft.destination===session.destination;
+      const safe=!/[?]/.test(raw)&&!/\b(?:nao|talvez|sera|se|mas)\b/.test(normalize(raw));
+      if(spoken&&untouched&&safe){
+        const code=k=>spoken.sentence.split(/\s+/).some(w=>w.replace(/[?!,]/g,"")===spoken[k])?natural.names[spoken[k]]:null;
+        const from=code("pickup"),to=code("destination");
+        const m=normalize(raw);
+        let normalized=null;
+        if(["intake","quote"].includes(session.phase)&&(from||to)&&!/(?:\d|\b(?:rua|avenida|travessa|alameda)\b)/.test(m))
+          normalized=from&&to?"Embarque: "+from+"; Destino: "+to:from?"Embarque: "+from:"Destino: "+to;
+        else if(session.phase==="intake"&&session.pickup&&session.destination&&spoken.action==="confirm"&&/\b(?:certo|correto|confirmo|isso|sim|perfeito|exatamente|fechou|fechado|joia)\b/.test(m))normalized="confirmo";
+        else if(session.phase==="quote"&&spoken.action==="request_driver"&&/\b(?:chama|chame|chamar|manda|mandar|pode|solicita)\b/.test(m))normalized="pode chamar";
+        else if(["intake","quote"].includes(session.phase)&&spoken.action==="edit_pickup"&&/\b(?:corrige|corrigir|muda|troca|ajusta)\b/.test(m))normalized="corrigir embarque";
+        else if(["intake","quote"].includes(session.phase)&&spoken.action==="edit_destination"&&/\b(?:corrige|corrigir|muda|troca|ajusta)\b/.test(m))normalized="corrigir destino";
+        if(normalized){draft={...session,hint:{...session.hint}};text=preview(draft,normalized);}
+      }
+      session=draft;
+      const ack=spoken&&natural.safeAck(spoken.ack);
+      if(ack&&!/^(?:Olá|Bom dia|Boa tarde|Boa noite)!/i.test(text)&&!["mock_arrival","arrived","ongoing","ended"].includes(session.phase))text=ack+" "+text;
+      else if(ack&&/^(?:Olá|Bom dia|Boa tarde|Boa noite)!/i.test(ack)&&/^(?:Olá|Bom dia|Boa tarde|Boa noite)!/i.test(text))
+        text=text.replace(/^(?:Olá|Bom dia|Boa tarde|Boa noite)!/i,ack);
+      return ((first?"*Prévia privada · sem cobrança e sem motorista real*\n\n":"")+text);
+    }
     const valid=raw.length>0&&raw.length<=200&&/^[\p{L}\s,.;!?]+$/u.test(raw);
     const stop=/^(?:(?:quero |pode |preciso )?cancelar(?: (?:a corrida|o pedido|a simulacao|o teste))?|sair(?: do)? teste|encerrar(?: o)? teste|parar)$/.test(small);
     const greeting=greetingFor(small);
@@ -265,6 +320,18 @@ function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.no
     return label(intro+(local?.body||"Não avancei no teste. "+expect[session.step]));
 
   }
+  function scheduleArrival(send, expected){
+    if(!natural||env.NAVE_AI_CONTEXTUAL_AUTO_ARRIVAL!=="true")return;
+    const timer=schedule(()=>{
+      const work=queue.then(async()=>{
+        if(session?.rideId!==expected.rideId||session.phase!=="mock_arrival"||now()>=fixedDeadline)return;
+        const arrived=preview(session,"Rafael chegou");
+        await send(arrived);
+      });
+      queue=work.catch(()=>logger.warn("NAVE contextual arrival message unavailable"));
+    },8000);
+    timer?.unref?.();
+  }
   return function handle(from,message,send) {
     if(!enabled||from!== "+"+sender||typeof message.id!=="string"||message.id.length>200)return Promise.resolve(false);
     const work=queue.then(async()=>{
@@ -273,6 +340,7 @@ function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.no
         if(old.reply&&!old.sent){await send(old.reply);old.sent=true;}
         return true;
       }
+      const before=session?.phase;
       const reply=await classify(message);
       if(reply===null)return false;
       // Limit memory; once reached no user message can trigger another provider call.
@@ -280,6 +348,7 @@ function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.no
       const entry={reply,sent:false};
       seen.set(message.id,entry);
       await send(reply);entry.sent=true;
+      if(before!=="mock_arrival"&&session?.phase==="mock_arrival")scheduleArrival(send,session);
       return true;
     });
     queue=work.catch(()=>null);
