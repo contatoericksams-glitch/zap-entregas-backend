@@ -44,16 +44,18 @@ test("webhook: sends two pin cards, deduplicates delivery and quotes only confir
   let n=0,distance=45100,duration=600;
   const express=Object.assign(()=>({use(){},get(k,h){handlers.set("GET "+k,h)},post(k,h){handlers.set("POST "+k,h)},listen(){}}),{static(){},json(){}});
   const secret="local-only-test-secret";
-  const fixtureEnv={META_APP_SECRET:secret,META_PHONE_NUMBER_ID:"test-channel",META_ACCESS_TOKEN:"test-only",WA_VERIFY_TOKEN:"test-verify",SUPABASE_URL:"http://127.0.0.1",SUPABASE_SERVICE_ROLE_KEY:"fixture"};
+  const testWaba="100000000001", testPhoneId="100000000002", testRecipient="10000000000";
+  const project="abcdefghijklmnopqrst";
+  const fixtureEnv={META_APP_SECRET:secret,META_PHONE_NUMBER_ID:testPhoneId,META_ACCESS_TOKEN:"test-only",WA_VERIFY_TOKEN:"test-verify",SUPABASE_URL:"https://"+project+".supabase.co",SUPABASE_SERVICE_ROLE_KEY:"fixture",NAVE_LAB_WABA_ID:testWaba,NAVE_LAB_PHONE_ID:testPhoneId,NAVE_LAB_RECIPIENT:testRecipient,NAVE_LAB_SUPABASE_REF:project};
   const mocks={express,"@supabase/supabase-js":{createClient:()=>db},"./driver_pilot":{createDriverPilot:()=>({handleDriverMessage:async()=>null})},"./flow":{createPassengerFlow:(supabase,onQuote)=>createPassengerFlow(supabase,onQuote,{routeFor:async(a,b)=>{routes.push([a,b]);return {distance,duration}}})}};
   vm.runInNewContext(readFileSync(join(__dirname,"server.js"),"utf8"),{
-    __dirname,Buffer,AbortSignal,console,process:{env:fixtureEnv},
+    __dirname,Buffer,URL,AbortSignal,console,process:{env:fixtureEnv},
     require:(id)=>Object.hasOwn(mocks,id)?mocks[id]:require(id),
-    fetch:async(url,opts)=>{assert.match(url,/\/test-channel\/messages$/);outgoing.push(JSON.parse(opts.body));return {ok:true,status:200}},
+    fetch:async(url,opts)=>{assert.ok(url.endsWith("/"+testPhoneId+"/messages"));outgoing.push(JSON.parse(opts.body));return {ok:true,status:200}},
   });
-  const run=async(msg,{id="test-"+(++n),channel="test-channel"}={})=>{
+  const run=async(msg,{id="test-"+(++n),channel=testPhoneId,waba=testWaba,from=testRecipient}={})=>{
     let answer;
-    const body={entry:[{changes:[{value:{metadata:{phone_number_id:channel},messages:[{from:"10000000000",id,...msg}]}}]}]};
+    const body={entry:[{id:waba,changes:[{value:{metadata:{phone_number_id:channel},messages:[{from,id,...msg}]}}]}]};
     const rawBody=Buffer.from(JSON.stringify(body));
     const sig="sha256="+createHmac("sha256",secret).update(rawBody).digest("hex");
     await handlers.get("POST /webhook")({body,rawBody,get:()=>sig},{sendStatus:x=>{answer=x}});
@@ -64,7 +66,11 @@ test("webhook: sends two pin cards, deduplicates delivery and quotes only confir
   const point=(latitude,longitude)=>({type:"location",location:{latitude,longitude}});
   const button=id=>({type:"interactive",interactive:{button_reply:{id}}});
   const verifyPin=()=>{assert.deepEqual(outgoing.slice(-2).map(x=>x.type),["location","interactive"]);return outgoing.at(-1).interactive.action.buttons.map(x=>x.reply)};
-  await run(txt("1"),{channel:"other-channel"});assert.equal(outgoing.length,0);
+  await run(txt("1"),{channel:"other-channel"});
+  await run(txt("1"),{waba:"other-account"});
+  await run(txt("1"),{from:"10000000001"});
+  assert.equal(outgoing.length,0);
+  assert.equal(db.tables.has("nave_wa_contacts"),false);
   await run(txt("1"));
   assert.match((await run(txt("Av. Maripá 2334"))).text.body,/Qual é a cidade/);
   await run(point(-24.724,-53.742),{id:"test-pickup"});
