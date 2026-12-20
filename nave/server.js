@@ -3,7 +3,8 @@
 const express = require("express");
 const crypto = require("node:crypto");
 const { createClient } = require("@supabase/supabase-js");
-const { createPassengerFlow } = require("./flow");
+const { createPassengerFlow, getRoute, estimate } = require("./flow");
+const { createPinPilot } = require("./pin-pilot");
 const { createDriverPilot } = require("./driver_pilot");
 
 const path = require("node:path");
@@ -28,6 +29,8 @@ const supabase = config.supabaseUrl && config.supabaseServiceRole
   : null;
 const driverPilot = supabase ? createDriverPilot(supabase, sendWhatsAppMessage) : null;
 const handlePassengerMessage = supabase ? createPassengerFlow(supabase, driverPilot.onQuote) : null;
+
+const pinPilot = createPinPilot({allowed:process.env.NAVE_PIN_TEST_RECIPIENT, routeFor:getRoute, ecoFare:route=>estimate("eco",route)});
 
 app.use(express.json({
   limit: "128kb",
@@ -69,7 +72,8 @@ function userPhone(from) {
 }
 
 async function sendWhatsAppMessage(to, message) {
-  const menu = message && typeof message === "object" && (message.kind === "pilot_availability_menu" || message.kind === "pilot_offer_card");
+  const pin = message?.kind === "pilot_point_confirmation";
+  const menu = pin || message && typeof message === "object" && (message.kind === "pilot_availability_menu" || message.kind === "pilot_offer_card");
   const base = { messaging_product: "whatsapp", recipient_type: "individual", to };
   const textPayload = { ...base, type: "text", text: {
     body: menu ? message.text : String(message || ""),
@@ -94,6 +98,15 @@ async function sendWhatsAppMessage(to, message) {
       signal: AbortSignal.timeout(10000),
     });
   }
+  if (pin) {
+    const result = await send({...base,type:"location",location:message.location});
+    if (!result.ok) {
+      const {latitude,longitude} = message.location;
+      const link = "https://www.openstreetmap.org/?mlat="+latitude+"&mlon="+longitude+"#map=18/"+latitude+"/"+longitude;
+      const fallback = await send({...base,type:"text",text:{body:"📍 Confira o pino no mapa: "+link}});
+      if (!fallback.ok) throw new Error("Meta map fallback HTTP "+fallback.status);
+    }
+  }
   const response = await send(buttonPayload || textPayload);
   if (response.ok) return;
   if (buttonPayload) {
@@ -114,6 +127,12 @@ async function processWebhook(payload) {
       for (const message of value.messages || []) {
         const from = userPhone(message.from);
         if (!from || !message.id) continue;
+
+        const pinTest = await pinPilot(from,message);
+        if (pinTest.handled) {
+          if (pinTest.reply) await sendWhatsAppMessage(message.from,pinTest.reply);
+          continue;
+        }
 
         const { data: contact, error: contactError } = await supabase
           .from("nave_wa_contacts").upsert(
@@ -169,3 +188,4 @@ app.post("/webhook", async (req, res) => {
 });
 
 app.listen(config.port, "0.0.0.0", () => console.log("NAVE WhatsApp server ready"));
+
