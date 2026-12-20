@@ -242,7 +242,7 @@ function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.no
       if(now()>=fixedDeadline)return null;
       let draft={...session,hint:{...session.hint},alternates:{...session.alternates}};
       let text=message.type==="location"?previewModule.pickupPin(draft,message.location):valid?preview(draft,raw):"Em qual endereço você está? Se for mais fácil, manda sua localização.";
-      const untouched=draft.phase===session.phase&&draft.pickup===session.pickup&&draft.destination===session.destination;
+      const untouched=draft.phase===session.phase&&draft.pickup===session.pickup&&draft.destination===session.destination&&draft.publicOptions===session.publicOptions;
       const safe=!/[?]/.test(raw)&&!/\b(?:nao|talvez|sera|se|mas)\b/.test(normalize(raw));
       if(spoken&&untouched&&safe){
         const code=k=>spoken.sentence.split(/\s+/).some(w=>w.replace(/[?!,]/g,"")===spoken[k])?natural.names[spoken[k]]:null;

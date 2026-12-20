@@ -191,3 +191,36 @@ test("Google result must match the typed public name and be within the requested
  assert.equal(parsePlaces({places:[{...toledo,displayName:{text:"Outra Igreja"}}]},q),null);
  assert.equal(parsePlaces({places:[toledo,{...toledo,formattedAddress:"Rua Y, 2, Toledo - PR, Brasil"}]},q).options.length,2);
 });
+test("Google numbered results retain the option for a separate written-address confirmation",async()=>{
+ const now=Date.UTC(2026,11,20,21);
+ const label="Igreja Zōsa Jardim";
+ const place=(name,num)=>({id:"fixture-"+num,displayName:{text:name},formattedAddress:"Av. Exemplo, "+num+", Toledo - PR, Brasil"});
+ for(const reply of ["2","Opção 2","A segunda",label,"replace"]){
+   let calls=0;
+   const out=[];
+   const handle=createFullAiPilot({now:()=>now,env:{NAVE_FULL_AI_TEST:"true",NAVE_AI_CONTEXTUAL_PREVIEW:"true",NAVE_GOOGLE_PLACES_API_KEY:"synthetic-key",NAVE_AI_TEST_WA_ID:owner,NAVE_AI_TEST_EXPIRES_AT:new Date(now+60000).toISOString(),OPENAI_API_KEY:"synthetic"},logger:{info(){},warn(){}},fetcher:async()=>{
+     calls++;
+     return {ok:true,json:async()=>({places:[place("Igreja Zōsa Centro",100),place(label,200)]})};
+   }});
+   const run=(id,body)=>handle("+"+owner,{id,type:"text",text:{body}},async msg=>out.push(msg));
+   await run("a","Me pega na Rodoviária");
+   await run("b","igreja zosa");
+   assert.match(out.at(-1),/1\. Igreja Zōsa Centro[\s\S]*2\. Igreja Zōsa Jardim/);
+   if(reply==="replace"){
+     await run("c","Vou pro Max");
+     await run("d","2");
+     assert.match(out.at(-1),/Destino: Max/);
+     assert.doesNotMatch(out.at(-1),/Zōsa/);
+   }else{
+     await run("c",reply);
+     assert.match(out.at(-1),/Igreja Zōsa Jardim[^\n]*200[\s\S]*É esse o destino/);
+     assert.doesNotMatch(out.at(-1),/R\$/);
+     await run("d","É esse mesmo");
+     assert.match(out.at(-1),/Embarque: Rodoviária[\s\S]*Destino: Igreja Zōsa Jardim/);
+     assert.doesNotMatch(out.at(-1),/R\$/);
+     await run("e","Certinho");
+     assert.match(out.at(-1),/R\$ 14,00/);
+   }
+   assert.equal(calls,1,reply);
+ }
+});
