@@ -1,0 +1,110 @@
+"use strict";
+
+// Run the unchanged webhook and WhatsApp serializer with synthetic adapters only.
+const {test}=require("node:test");
+const assert=require("node:assert/strict");
+const {readFileSync}=require("node:fs");
+const {join}=require("node:path");
+const {createHmac}=require("node:crypto");
+const vm=require("node:vm");
+const {createPassengerFlow}=require("./flow");
+
+function memoryDb() {
+  const tables=new Map([["nave_ride_categories",["eco","confort","executive","navegator"].map(code=>({code,title:code,electric_only:true,visible_in_preview:true,booking_enabled:false}))]]);
+  let next=0;
+  return {tables,from(name) {
+    if(!tables.has(name))tables.set(name,[]);
+    const rows=tables.get(name);
+    let method="read", input, conflict, one=false; const filters=[];
+    return {
+      select(){return this}, order(){return this}, limit(){return this}, abortSignal(){return this},
+      single(){one=true;return this},maybeSingle(){one=true;return this},
+      eq(k,v){filters.push(x=>x[k]===v);return this},
+      insert(x){method="insert";input=x;return this},
+      upsert(x, opts){method="upsert";input=x;conflict=opts;return this},
+      update(x){method="update";input=x;return this},
+      then(resolve,reject){return Promise.resolve().then(()=>{
+        let result=rows.filter(x=>filters.every(f=>f(x)));
+        if(method==="update")result.forEach(x=>Object.assign(x,input));
+        if(method==="insert" || method==="upsert"){
+          const key=conflict?.onConflict || (name.endsWith("message_events")?"meta_message_id":null);
+          const old=key&&rows.find(x=>x[key]===input[key]);
+          if(old&&method==="insert")return {error:{code:"23505"}};
+          if(old&&!conflict.ignoreDuplicates)Object.assign(old,input);
+          if(!old)rows.push({id:"fixture-"+(++next),updated_at:new Date().toISOString(),...input});
+          result=old?(conflict.ignoreDuplicates?[]:[old]):[rows.at(-1)];
+        }
+        return {data:one?(result[0]?{...result[0]}:null):result.map(x=>({...x})),error:null};
+      }).then(resolve,reject)}
+    };
+  }};
+}
+test("webhook: sends two pin cards, deduplicates delivery and quotes only confirmed short routes",async()=>{
+  const db=memoryDb(), outgoing=[], routes=[], handlers=new Map();
+  let n=0,distance=45100,duration=600;
+  const express=Object.assign(()=>({use(){},get(k,h){handlers.set("GET "+k,h)},post(k,h){handlers.set("POST "+k,h)},listen(){}}),{static(){},json(){}});
+  const secret="local-only-test-secret";
+  const testWaba="100000000001", testPhoneId="100000000002", testRecipient="10000000000";
+  const project="abcdefghijklmnopqrst";
+  const fixtureEnv={META_APP_SECRET:secret,META_PHONE_NUMBER_ID:testPhoneId,META_ACCESS_TOKEN:"test-only",WA_VERIFY_TOKEN:"test-verify",SUPABASE_URL:"https://"+project+".supabase.co",SUPABASE_SERVICE_ROLE_KEY:"fixture",NAVE_LAB_WABA_ID:testWaba,NAVE_LAB_PHONE_ID:testPhoneId,NAVE_LAB_RECIPIENT:testRecipient,NAVE_LAB_SUPABASE_REF:project,NAVE_LIVE_QUOTE:"true",NAVE_PRIVATE_OSRM_URL:"https://router.example",NAVE_ROUTING_TOKEN:"fixture-only-not-secret"};
+  const mocks={express,"@supabase/supabase-js":{createClient:()=>db},"./driver_pilot":{createDriverPilot:()=>({handleDriverMessage:async()=>null})},"./flow":{createPassengerFlow:(supabase,onQuote)=>createPassengerFlow(supabase,{routeFor:async(a,b)=>{routes.push([a,b]);return {distance,duration}}})}};
+  vm.runInNewContext(readFileSync(join(__dirname,"server.js"),"utf8"),{
+    __dirname,Buffer,URL,AbortSignal,console,process:{env:fixtureEnv},
+    require:(id)=>Object.hasOwn(mocks,id)?mocks[id]:require(id),
+    fetch:async(url,opts)=>{assert.ok(url.endsWith("/"+testPhoneId+"/messages"));outgoing.push(JSON.parse(opts.body));return {ok:true,status:200}},
+  });
+  await new Promise(resolve=>setImmediate(resolve));
+  const run=async(msg,{id="test-"+(++n),channel=testPhoneId,waba=testWaba,from=testRecipient}={})=>{
+    let answer;
+    const body={entry:[{id:waba,changes:[{value:{metadata:{phone_number_id:channel},messages:[{from,id,...msg}]}}]}]};
+    const rawBody=Buffer.from(JSON.stringify(body));
+    const sig="sha256="+createHmac("sha256",secret).update(rawBody).digest("hex");
+    await handlers.get("POST /webhook")({body,rawBody,get:()=>sig},{sendStatus:x=>{answer=x}});
+    assert.equal(answer,200);
+    return outgoing.at(-1);
+  };
+  const txt=body=>({type:"text",text:{body}});
+  const point=(latitude,longitude)=>({type:"location",location:{latitude,longitude}});
+  const button=id=>({type:"interactive",interactive:{button_reply:{id}}});
+  const verifyPin=()=>{assert.deepEqual(outgoing.slice(-2).map(x=>x.type),["location","interactive"]);return outgoing.at(-1).interactive.action.buttons.map(x=>x.reply)};
+  await run(txt("1"),{channel:"other-channel"});
+  assert.equal(outgoing.length,0);
+  assert.equal(db.tables.has("nave_wa_contacts"),false);
+  await run(txt("1"));
+  assert.match((await run(txt("Av. Maripá 2334"))).text.body,/Qual é a cidade/);
+  await run(point(-24.724,-53.742),{id:"test-pickup"});
+  const [pickup]=verifyPin();
+  const count=outgoing.length;
+  await run(point(-24.724,-53.742),{id:"test-pickup"});
+  assert.equal(outgoing.length,count);
+  assert.match((await run(button(pickup.id))).text.body,/Embarque confirmado/);
+  // With no verified catalog pin, a named place cannot lead directly to a fare.
+  const unverified=await run(txt("UPA Toledo"));
+  assert.match(unverified.text.body,/Toque em 📎 Localização.*Nenhuma tarifa foi calculada/s);
+  assert.equal(routes.length,0);
+  assert.equal(db.tables.get("nave_wa_ride_requests")[0].destination_lat??null,null);
+  // Fictional coordinates: tests the UI contract, not the location of any UPA.
+  await run({...point(-24.732,-53.752),location:{...point(-24.732,-53.752).location,name:"UPA Toledo (pino fictício de teste)"}});
+  assert.match(outgoing.at(-2).location.address,/UPA Toledo \(pino fictício de teste\)/);
+  const [destination,correct]=verifyPin();
+  assert.deepEqual([destination.title,correct.title],["Confirmar","Corrigir"]);
+  assert.equal(routes.length,0);
+  const blocked=await run(button(destination.id));
+  assert.match(blocked.text.body,/45,1 km.*Não vou calcular tarifa/s);
+  assert.equal(db.tables.get("nave_wa_ride_requests")[0].route_distance_m,null);
+  await run(button(correct.id));
+  await run(point(-24.733,-53.75));
+  const [replacement]=verifyPin();
+  assert.match((await run(button(destination.id))).text.body,/mais recente/);
+  assert.equal(routes.length,1);
+  distance=3915;duration=300;
+  const quote=await run(button(replacement.id));
+  assert.match(quote.text.body,/Primeira Classe.*3,9 km.*5 min.*10,96/s);
+  const row=db.tables.get("nave_wa_ride_requests")[0];
+  assert.ok(row.pickup_confirmed_at&&row.destination_confirmed_at);
+  assert.match(quote.text.body,/Nenhuma corrida foi reservada/);
+  assert.equal(row.status,"draft");
+  assert.equal(db.tables.has("nave_wa_driver_offers"),false);
+  assert.equal(row.fare_quote_cents,1096);
+  assert.equal(row.quote_is_test_only,true);
+});

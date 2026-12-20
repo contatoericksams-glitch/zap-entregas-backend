@@ -1,16 +1,11 @@
 "use strict";
 
-// Fluxo de testes; nenhum despacho nem cobrança é possível neste módulo.
-const categoryRates = Object.freeze({
-  eco: { base: 3.5, km: 1.65, min: 0.2 },
-  confort: { base: 4.4, km: 1.95, min: 0.22 },
-  executive: { base: 6.4, km: 3.1, min: 0.48 },
-  navegator: { base: 7.2, km: 3.4, min: 0.55 },
-});
+// Cotação apenas: sem criação de corrida, oferta a motorista ou cobrança.
+const {title,quoteCents,createRouteClient} = require("./primeira-classe");
 const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
-const {createAddressLookup} = require("./address-lookup");
+const {namedArea, createPrivateLookup, fromRow, confirmationCard, pointCommand} = require("./point-confirmation");
 const locks = new Map();
-const welcome = "Olá! ⚡ Bem-vindo à NAVE. VAI SAIR? VAI DE NAVE.\n\nEstamos em TESTES, sem corridas reais.\nResponda *1* para simular uma corrida 100% elétrica.\nDigite *PARAR* para não receber comunicados.";
+const welcome = "Olá! ⚡ NAVE Primeira Classe. Envie *COTAR* para consultar o preço. A cotação não reserva uma corrida. Digite *PARAR* para não receber comunicados.";
 
 function clean(text) {
   return String(text || "").trim().slice(0, 300);
@@ -38,46 +33,19 @@ async function getJson(url, headers, ms) {
   if (!response.ok) throw new Error("External route provider unavailable: " + response.status);
   return response.json();
 }
-const lookupAddress = createAddressLookup({getJson, insideTestArea});
+const lookupAddress = createPrivateLookup({baseUrl:process.env.NAVE_PILOT_PRIVATE_GEOCODER_URL, getJson, insideTestArea});
+const maxPilotRouteMeters=35000;
 
-async function pointFor(message) {
+async function pointFor(message, lookup = lookupAddress) {
   const loc = locationFrom(message);
   if (loc) return loc;
   if (message.type !== "text") return null;
   const label = clean(message.text?.body);
   if (label.length < 5) return null;
-  return lookupAddress(label);
+  return lookup ? lookup(label) : null;
 }
-async function getRoute(a, b) {
-  const url = "https://router.project-osrm.org/route/v1/driving/" +
-    a.lng + "," + a.lat + ";" + b.lng + "," + b.lat +
-    "?overview=false&steps=false";
-  const route = await getJson(url, { "User-Agent": "NAVE-WhatsApp-Pilot/1.1" }, 8000);
-  const first = route?.routes?.[0];
-  if (route.code !== "Ok" || !first || !Number.isFinite(first.distance) || !Number.isFinite(first.duration)) {
-    throw new Error("No OSRM route");
-  }
-  const distance = Math.round(first.distance);
-  const duration = Math.round(first.duration);
-  if (distance < 100 || distance > 500000 || duration < 15 || duration > 86400) throw new Error("Route out of test range");
-  return { distance, duration };
-}
-function estimate(category, route) {
-  const rate = categoryRates[category];
-  if (!rate) return null;
-  const km = route.distance / 1000;
-  const mins = route.duration / 60;
-  return Math.round(100 * (rate.base + km * rate.km + mins * rate.min));
-}
-function categoryCode(text) {
-  const s = simple(text);
-  if (s === "1" || s === "eco" || s === "nave eco") return "eco";
-  if (s === "2" || s === "confort" || s === "nave confort") return "confort";
-  if (s === "3" || s === "executive" || s === "nave executive") return "executive";
-  if (s === "4" || s === "navegator") return "navegator";
-  return null;
-}
-function createPassengerFlow(supabase, onTestQuote) {
+const privateRoute = createRouteClient(process.env.NAVE_PRIVATE_OSRM_URL, getJson, process.env.NAVE_ROUTING_TOKEN);
+function createPassengerFlow(supabase, {resolve=(message)=>pointFor(message), routeFor=privateRoute}={}) {
   async function updateState(contactId, step, requestId) {
     errorCheck(await supabase.from("nave_wa_conversation_states").upsert({
       contact_id: contactId, request_id: requestId || null, step,
@@ -104,7 +72,7 @@ function createPassengerFlow(supabase, onTestQuote) {
       .insert({ passenger_contact_id: contactId, status: "draft", quote_is_test_only: true })
       .select("id").single(), "create_test_request");
     await updateState(contactId, "awaiting_pickup", record.id);
-    return "NAVE ⚡ Vamos simular sua corrida!\n\n*1/3 — Embarque*\nEnvie sua *localização pelo WhatsApp* (clipe 📎 → Localização) ou digite o endereço completo com cidade.\n\nÁrea de teste: Oeste do Paraná.\nDigite *CANCELAR* a qualquer momento.";
+    return "NAVE ⚡ Vamos consultar o preço da Primeira Classe.\n\n*1/3 — Embarque*\nEnvie sua *localização pelo WhatsApp* (clipe 📎 → Localização) ou digite o endereço completo com cidade.\n\nAtendimento com cotação na região de Toledo.\nDigite *CANCELAR* a qualquer momento.";
   }
   async function loadRequest(state, contactId) {
     if (!state?.request_id) return null;
@@ -118,7 +86,7 @@ function createPassengerFlow(supabase, onTestQuote) {
     const cmd = simple(text);
     let state = await getState(contactId);
     if (state?.updated_at && Date.now() - new Date(state.updated_at).getTime() > 24 * 3600000) {
-      await reset(contactId, state, "Teste expirado após 24 horas");
+      await reset(contactId, state, "Consulta expirada após 24 horas");
       state = null;
     }
     if (cmd === "parar" || cmd === "sair") {
@@ -127,134 +95,104 @@ function createPassengerFlow(supabase, onTestQuote) {
       return "NAVE ⚡ Entendido. Não enviaremos mensagens promocionais. Para conversar novamente, envie OI.";
     }
     if (cmd === "cancelar" || cmd === "menu" || cmd === "reiniciar") {
-      if (cmd === "cancelar") {
-        // Permitir cancelamento da simulação mesmo depois da etapa de escolha,
-        // quando o estado da conversa já voltou para idle.
-        const last = await supabase.from("nave_wa_ride_requests")
-          .select("id,status,accepted_at,cancellation_free_until")
-          .eq("passenger_contact_id",contactId)
-          .eq("quote_is_test_only",true)
-          .in("status",["quoted","accepted"])
-          .order("created_at",{ascending:false}).limit(1);
-        errorCheck(last,"lookup_last_test_ride");
-        const request=last.data?.[0];
-        if(request){
-          const cancellation = await supabase.from("nave_wa_ride_requests")
-            .update({
-              status:"cancelled",
-              cancellation_reason:"Cancelada pelo passageiro em ambiente de testes",
-              updated_at:new Date().toISOString(),
-            })
-            .eq("id",request.id).eq("passenger_contact_id",contactId)
-            .in("status",["quoted","accepted"])
-            .eq("quote_is_test_only",true).select("id");
-          errorCheck(cancellation,"cancel_test_ride");
-          if(cancellation.data?.length){
-            errorCheck(await supabase.from("nave_wa_driver_offers")
-              .update({status:"cancelled",responded_at:new Date().toISOString()})
-              .eq("ride_request_id",request.id).eq("status","pending"),"cancel_pending_test_offers");
-            await reset(contactId,state,"Cancelamento de teste");
-            const withinWindow=request.accepted_at && request.cancellation_free_until &&
-              Date.now() <= new Date(request.cancellation_free_until).getTime();
-            return "✅ *Simulação cancelada!*\n\n" +
-              (withinWindow ? "Cancelamento dentro da tolerância de *20 segundos*.\n" : "") +
-              "Nenhuma corrida comercial existiu, ninguém precisa se deslocar e *não há cobrança*.\n\n" +
-              "Envie *1* para simular outra viagem.";
-          }
-        }
-      }
-      await reset(contactId, state, "Cancelamento voluntário do teste");
-      return "NAVE ⚡ Teste encerrado sem cobrança e sem chamar motorista.\n\nEnvie *1* para começar outro teste.";
+      await reset(contactId,state,"Consulta cancelada pelo passageiro");
+      return "Consulta encerrada. Nenhuma corrida foi solicitada. Para recomeçar, envie *COTAR*.";
     }
-    if ((!state || state.step === "idle") && (cmd === "1" || cmd === "corrida" || cmd.includes("quero uma corrida") || cmd === "solicitar corrida")) {
-      return start(contactId, state);
+    if (cmd === "cotar" || ((!state || state.step === "idle") && (cmd === "1" || cmd === "corrida" || cmd.includes("quero uma corrida") || cmd === "solicitar corrida"))) {
+      if (!routeFor) return "NAVE ⚡ Não há cotação disponível no momento.";
+      return start(contactId,state);
     }
     if (state?.step === "awaiting_pickup" || state?.step === "awaiting_destination") {
       const req = await loadRequest(state, contactId);
       if (!req) {
         await updateState(contactId, "idle", null);
-        return "NAVE ⚡ Sua simulação expirou. Envie *1* para começar novamente.";
+        return "NAVE ⚡ Sua consulta expirou. Envie *1* para começar novamente.";
       }
-      let point;
-      try { point = await pointFor(message); }
-      catch (_) { return "NAVE ⚡ A busca automática de endereços não respondeu. Seu teste continua na mesma etapa. Para informar o local, toque em 📎 *Localização*, busque o destino no mapa e envie o ponto escolhido (não a localização atual). Digite CANCELAR apenas se quiser encerrar."; }
-      if (!point || !insideTestArea(point.lat, point.lng)) {
-        return "NAVE ⚡ Não consegui localizar esse endereço com segurança. Envie um *ponto do mapa* pelo WhatsApp: 📎 Localização → pesquise o destino → selecione o local. Não envie sua localização atual como destino. Seu teste continua nesta etapa.";
-      }
-      if (state.step === "awaiting_pickup") {
+      if (state.step === "awaiting_destination" && !req.pickup_confirmed_at) {
         errorCheck(await supabase.from("nave_wa_ride_requests").update({
-          pickup_label: point.label, pickup_lat: point.lat, pickup_lng: point.lng,
-          updated_at: new Date().toISOString(),
-        }).eq("id", req.id), "save_pickup");
-        await updateState(contactId, "awaiting_destination", req.id);
-        return "📍 Embarque anotado: " + point.label + "\n\n*2/3 — Destino*\nAgora envie a localização do destino ou digite o endereço com a cidade.\n\n*TESTE*, sem corrida real.";
+          pickup_label:null,pickup_lat:null,pickup_lng:null,
+          destination_label:null,destination_lat:null,destination_lng:null,
+          route_distance_m:null,route_duration_s:null,updated_at:new Date().toISOString(),
+        }).eq("id",req.id).eq("status","draft"),"restart_unconfirmed_pickup");
+        await updateState(contactId,"awaiting_pickup",req.id);
+        return "NAVE ⚡ Antes de cotar, precisamos confirmar o embarque. Envie o pino do embarque.";
       }
-      if (!req.pickup_lat || !req.pickup_lng) {
-        await updateState(contactId, "awaiting_pickup", req.id);
-        return "NAVE ⚡ Precisamos confirmar seu embarque. Envie a localização ou o endereço completo.";
+      const phase = state.step === "awaiting_pickup" ? "pickup" : "destination";
+      const previous = fromRow(req,phase);
+      const answer = pointCommand(message,req,phase,previous);
+      if (answer === "stale") return "Este botão ou código não é do ponto atual. Use a confirmação mais recente.";
+      if (answer === "no") {
+        errorCheck(await supabase.from("nave_wa_ride_requests").update({
+          [phase+"_label"]:null,[phase+"_lat"]:null,[phase+"_lng"]:null,
+          [phase+"_confirmed_at"]:null,route_distance_m:null,route_duration_s:null,
+          updated_at:new Date(Math.max(Date.now(),(Date.parse(req.updated_at)||0)+1)).toISOString(),
+        }).eq("id",req.id).eq("status","draft"),"clear_unconfirmed_point");
+        return "Pode enviar o novo pino ou o endereço completo com cidade. Nenhuma tarifa foi calculada.";
       }
+      if (answer !== "yes") {
+        if (message.type === "interactive" || /^(sim|nao|confirmar|corrigir)$/.test(cmd)) {
+          return previous ? confirmationCard(req,phase,previous) : "Envie o ponto para validar primeiro.";
+        }
+        if (message.type === "text" && !namedArea(text)) {
+          return "Qual é a cidade ou distrito desse endereço? Digite o endereço completo com cidade ou envie um pino pelo WhatsApp.";
+        }
+        let point;
+        try { point=await resolve(message); }
+        catch (_) { return "Não consegui verificar o endereço agora. Envie um pino pelo WhatsApp."; }
+        if (!point || !insideTestArea(point.lat,point.lng)) {
+          return "Não consegui identificar um ponto único e seguro. Toque em 📎 Localização e envie o pino certo. Nenhuma tarifa foi calculada.";
+        }
+        const saved=errorCheck(await supabase.from("nave_wa_ride_requests").update({
+          [phase+"_label"]:point.label,[phase+"_lat"]:point.lat,[phase+"_lng"]:point.lng,
+          [phase+"_confirmed_at"]:null,route_distance_m:null,route_duration_s:null,
+          updated_at:new Date(Math.max(Date.now(),(Date.parse(req.updated_at)||0)+1)).toISOString(),
+        }).eq("id",req.id).eq("status","draft").select("id,updated_at").single(),"save_pending_point");
+        return confirmationCard(saved,phase,point);
+      }
+      if (phase === "pickup") {
+        errorCheck(await supabase.from("nave_wa_ride_requests").update({
+          pickup_confirmed_at:new Date().toISOString(),updated_at:new Date().toISOString(),
+        }).eq("id",req.id).eq("status","draft"),"confirm_pickup");
+        await updateState(contactId,"awaiting_destination",req.id);
+        return "✅ Embarque confirmado. Agora envie o destino com a cidade ou o pino do destino.";
+      }
+      const pickup=fromRow(req,"pickup"),point=previous;
       let route;
       try {
-        route = await getRoute({ lat: Number(req.pickup_lat), lng: Number(req.pickup_lng) }, point);
+        if(!pickup||!point||!insideTestArea(pickup.lat,pickup.lng)||!insideTestArea(point.lat,point.lng))throw Error("Invalid points");
+        route=await routeFor(pickup,point);
+        if(!Number.isFinite(route?.distance)||route.distance<100||!Number.isFinite(route.duration)||route.duration<15)throw Error("Invalid route");
       } catch (_) {
-        return "NAVE ⚡ Encontrei o destino, mas o cálculo da rota de demonstração está indisponível. Tente novamente ou digite *CANCELAR*. Nenhuma corrida foi solicitada.";
+        return "Não consegui calcular uma rota confiável agora. Use a última confirmação pra tentar de novo ou corrija o pino. Nenhuma tarifa foi calculada.";
       }
+      if(route.distance>maxPilotRouteMeters){
+        return "⚠️ A rota encontrada deu "+(route.distance/1000).toFixed(1).replace(".",",")+" km, acima do limite desta consulta. Não vou calcular tarifa. Digite *REINICIAR* para conferir os dois pinos.";
+      }
+      const cents=quoteCents(route);
+      // No paid ride or offer. Keep this draft unbookable in the legacy schema.
       errorCheck(await supabase.from("nave_wa_ride_requests").update({
-        destination_label: point.label, destination_lat: point.lat, destination_lng: point.lng,
-        route_distance_m: route.distance, route_duration_s: route.duration,
-        updated_at: new Date().toISOString(),
-      }).eq("id", req.id), "save_route");
-      await updateState(contactId, "awaiting_category", req.id);
-      const c = errorCheck(await supabase.from("nave_ride_categories")
-        .select("code,title,electric_only,booking_enabled").eq("electric_only",true)
-        .eq("visible_in_preview", true).order("display_order"), "get_categories");
-      const rows = (c || []).filter(x => categoryRates[x.code] && x.booking_enabled === false);
-      if (rows.length !== 4) return "NAVE ⚡ Catálogo de categorias indisponível temporariamente. Digite CANCELAR e tente novamente.";
-      const prices = rows.map((cat, i) =>
-        String(i + 1) + " — " + cat.title + ": *" + brl.format(estimate(cat.code,route)/100) + "*"
-      ).join("\n");
-      return "⚡ *NAVE — SIMULAÇÃO DE TARIFA*\n\n📍 Embarque: " + req.pickup_label +
-        "\n🏁 Destino: " + point.label +
-        "\n📏 " + (route.distance/1000).toFixed(1).replace(".",",") + " km · ⏱️ " +
-        Math.max(1,Math.round(route.duration/60)) + " min (sem trânsito)\n\n" +
-        prices + "\n\n*3/3 — Responda 1, 2, 3 ou 4* para escolher sua categoria.\n\n" +
-        "⚠️ Valores apenas ilustrativos. Nenhum motorista será chamado nem haverá cobrança.";
+        destination_confirmed_at:new Date().toISOString(),
+        route_distance_m:route.distance,route_duration_s:route.duration,
+        fare_quote_cents:cents,quote_is_test_only:true,
+        updated_at:new Date().toISOString(),
+      }).eq("id",req.id).eq("status","draft"),"save_quote_only");
+      await updateState(contactId,"idle",null);
+      return "⚡ *NAVE — "+title+"*\n\n📍 Embarque: "+pickup.label+
+        "\n🏁 Destino: "+point.label+
+        "\n📏 "+(route.distance/1000).toFixed(1).replace(".",",")+" km · "+
+        Math.max(1,Math.round(route.duration/60))+" min"+
+        "\n💰 Estimativa: *"+brl.format(cents/100)+"*"+
+        "\n\nNenhuma corrida foi reservada, nenhum motorista foi chamado e não houve cobrança."+
+        "\nDados de rota: © OpenStreetMap — openstreetmap.org/copyright";
     }
     if (state?.step === "awaiting_category") {
-      const req = await loadRequest(state, contactId);
-      if (!req || !req.route_distance_m || !req.route_duration_s) {
-        await updateState(contactId, "idle", null);
-        return "NAVE ⚡ Sua simulação expirou. Envie *1* para recomeçar.";
-      }
-      const chosen = categoryCode(text);
-      if (!chosen) return "NAVE ⚡ Escolha uma categoria enviando *1* Eco, *2* Confort, *3* Executive ou *4* NAVEGATOR. Para encerrar, envie CANCELAR.";
-      const category = errorCheck(await supabase.from("nave_ride_categories")
-        .select("title,electric_only,booking_enabled").eq("code", chosen).single(),"category");
-      if (!category.electric_only || category.booking_enabled) return "NAVE ⚡ Categoria temporariamente indisponível para demonstração.";
-      const cents = estimate(chosen,{distance:req.route_distance_m,duration:req.route_duration_s});
-      errorCheck(await supabase.from("nave_wa_ride_requests").update({
-        category_code: chosen, fare_quote_cents:cents, status:"quoted", quote_is_test_only:true,
-        updated_at: new Date().toISOString(),
-      }).eq("id",req.id).eq("status","draft"),"save_quote");
-      await updateState(contactId, "idle", null);
-      let simulatedOfferSent = false;
-      if (typeof onTestQuote === "function" && Object.hasOwn(categoryRates,chosen)) {
-        try {
-          simulatedOfferSent = await onTestQuote(req.id, contactId, chosen);
-        } catch (err) {
-          console.error("Pilot demonstration offer skipped:", err.message);
-        }
-      }
-      return "✅ *Demonstração concluída!*\n\nCategoria: *" + category.title +
-        "*\nPreço ilustrativo: *" + brl.format(cents/100) +
-        "*\n\n⚠️ " + (simulatedOfferSent
-          ? "Uma oferta FICTÍCIA foi enviada ao piloto de teste. Ninguém deve se deslocar. Não há cobrança."
-          : "Nenhuma corrida REAL foi solicitada, nenhum motorista foi acionado e não há cobrança.") +
-        "\n\nVAI SAIR? VAI DE NAVE. ⚡\nEnvie *1* para simular outra viagem.";
+      await reset(contactId,state,"Consulta antiga encerrada após atualização");
+      return "Esta consulta expirou. Envie *COTAR* para recomeçar.";
     }
-    if (message.type === "location") return "NAVE ⚡ Recebi uma localização. Para iniciar uma simulação de corrida, envie *1*.";
+    if (message.type === "location") return "NAVE ⚡ Para consultar o preço, envie *COTAR*.";
     return welcome;
   }
+
   return function handleOne(contactId, message) {
     // Serializa mensagens do mesmo remetente nesta instância do Node.
     const previous = locks.get(contactId) || Promise.resolve();
@@ -265,3 +203,4 @@ function createPassengerFlow(supabase, onTestQuote) {
   };
 }
 module.exports = { createPassengerFlow };
+
