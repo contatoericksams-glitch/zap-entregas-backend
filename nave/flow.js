@@ -264,4 +264,5 @@ function createPassengerFlow(supabase, onTestQuote) {
     return task;
   };
 }
-module.exports = { createPassengerFlow };
+module.exports = { createPassengerFlow, getRoute, estimate };
+
