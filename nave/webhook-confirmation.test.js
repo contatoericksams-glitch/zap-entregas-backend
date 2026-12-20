@@ -66,26 +66,35 @@ test("webhook: sends two pin cards, deduplicates delivery and quotes only confir
   const txt=body=>({type:"text",text:{body}});
   const point=(latitude,longitude)=>({type:"location",location:{latitude,longitude}});
   const button=id=>({type:"interactive",interactive:{button_reply:{id}}});
-  const verifyPin=()=>{assert.deepEqual(outgoing.slice(-2).map(x=>x.type),["location","interactive"]);return outgoing.at(-1).interactive.action.buttons.map(x=>x.reply)};
+  const verifyPin=()=>{assert.deepEqual(outgoing.slice(-1).map(x=>x.type),["interactive"]);return outgoing.at(-1).interactive.action.buttons.map(x=>x.reply)};
   await run(txt("1"),{channel:"other-channel"});
   assert.equal(outgoing.length,0);
   assert.equal(db.tables.has("nave_wa_contacts"),false);
   await run(txt("1"));
-  assert.match((await run(txt("Av. Maripá 2334"))).text.body,/Qual é a cidade/);
+  assert.match((await run(txt("Av. Maripá 2334"))).text.body,/não esse número no mapa/);
   await run(point(-24.724,-53.742),{id:"test-pickup"});
   const [pickup]=verifyPin();
   const count=outgoing.length;
   await run(point(-24.724,-53.742),{id:"test-pickup"});
   assert.equal(outgoing.length,count);
   assert.match((await run(button(pickup.id))).text.body,/Embarque confirmado/);
+  const streets=await run(txt("Avenida Mari"));
+  assert.match(streets.text.body, /Avenida Maripá/);
+  const options=await run(txt("Primato"));
+  assert.equal(options.type,"interactive");
+  assert.match(options.interactive.body.text,/Primato/);
+  assert.ok(options.interactive.action.buttons.length<=3);
+  const chosen=await run(button(options.interactive.action.buttons[0].reply.id));
+  assert.match(chosen.text.body,/envie o pino/i);
+  assert.equal(routes.length,0);
   // With no verified catalog pin, a named place cannot lead directly to a fare.
   const unverified=await run(txt("UPA Toledo"));
-  assert.match(unverified.text.body,/Toque em 📎 Localização.*Nenhuma tarifa foi calculada/s);
+  assert.match(unverified.text.body,/envie o pino.*Nenhuma tarifa foi calculada/is);
   assert.equal(routes.length,0);
   assert.equal(db.tables.get("nave_wa_ride_requests")[0].destination_lat??null,null);
   // Fictional coordinates: tests the UI contract, not the location of any UPA.
   await run({...point(-24.732,-53.752),location:{...point(-24.732,-53.752).location,name:"UPA Toledo (pino fictício de teste)"}});
-  assert.match(outgoing.at(-2).location.address,/UPA Toledo \(pino fictício de teste\)/);
+  assert.match(outgoing.at(-1).interactive.body.text,/UPA Toledo \(pino fictício de teste\)/);
   const [destination,correct]=verifyPin();
   assert.deepEqual([destination.title,correct.title],["Confirmar","Corrigir"]);
   assert.equal(routes.length,0);
@@ -108,3 +117,4 @@ test("webhook: sends two pin cards, deduplicates delivery and quotes only confir
   assert.equal(row.fare_quote_cents,1096);
   assert.equal(row.quote_is_test_only,true);
 });
+

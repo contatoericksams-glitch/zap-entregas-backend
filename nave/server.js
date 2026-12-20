@@ -43,7 +43,7 @@ app.get("/healthz", (_req, res) => res.status(200).json({
   service: "nave-whatsapp",
   running: true,
   integrationReady: canReceive(),
-  quoteMode: "primeira-classe-confirmed-pins",
+  quoteMode: "primeira-classe-confirmed-pins", addressSuggestions:"local-2026-12",
   commercialRidesEnabled: false,
 }));
 
@@ -72,7 +72,7 @@ function userPhone(from) {
 }
 
 async function sendWhatsAppMessage(to, message) {
-  const menu = message && typeof message === "object" && (message.kind === "pilot_availability_menu" || message.kind === "pilot_offer_card" || message.kind === "pilot_point_confirmation");
+  const menu = message && typeof message === "object" && (message.kind === "pilot_availability_menu" || message.kind === "pilot_offer_card" || message.kind === "pilot_point_confirmation" || message.kind === "pilot_place_options");
   const base = { messaging_product: "whatsapp", recipient_type: "individual", to };
   const textPayload = { ...base, type: "text", text: {
     body: menu ? message.text : String(message || ""),
@@ -97,11 +97,10 @@ async function sendWhatsAppMessage(to, message) {
       signal: AbortSignal.timeout(10000),
     });
   }
-  if (message?.kind === "pilot_point_confirmation") {
+  if (message?.kind === "pilot_point_confirmation" && message.location) {
     const pin = await send({ ...base, type:"location", location:message.location }).catch(() => null);
     if (!pin?.ok) {
-      const link="https://www.openstreetmap.org/?mlat="+message.location.latitude+"&mlon="+message.location.longitude+"#map=17/"+message.location.latitude+"/"+message.location.longitude;
-      textPayload.text.body += "\n\nVer o pino: "+link;
+      textPayload.text.body += "\n\nConfira o pino que você enviou acima.";
       buttonPayload.interactive.body.text = textPayload.text.body;
     }
   }
@@ -149,10 +148,12 @@ async function processWebhook(payload) {
         if (eventError) throw new Error("Could not store WhatsApp event");
 
         if (message.type === "text" || message.type === "location" || message.type === "interactive") {
-          const pilotReply = message.type === "text" || message.type === "interactive"
+          const passengerButton = message.type === "interactive" &&
+            /^(?:nave_point_(?:yes|no)_[a-f0-9]{24}|nave_lugar_[a-f0-9]{14}_\d{1,5})$/.test(message.interactive?.button_reply?.id||"");
+          const pilotReply = (message.type === "text" || (message.type === "interactive" && !passengerButton))
             ? await driverPilot.handleDriverMessage(from, contactId, message)
             : null;
-          const reply = pilotReply || (message.type === "interactive" && !/^nave_point_(yes|no)_[a-f0-9]{24}$/.test(message.interactive?.button_reply?.id||"")
+          const reply = pilotReply || (message.type === "interactive" && !passengerButton
             ? "NAVE ⚡ Opção não reconhecida. Envie *STATUS PILOTO* para o menu de disponibilidade."
             : await handlePassengerMessage(contactId, message));
           await sendWhatsAppMessage(message.from, reply);
@@ -192,4 +193,5 @@ boot().catch(() => {
   console.error("NAVE quote deployment prerequisites failed");
   process.exitCode=1;
 });
+
 

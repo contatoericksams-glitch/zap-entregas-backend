@@ -29,9 +29,9 @@ test("keeps both confirmations mandatory; rejects a stale button; blocks 45.1 km
  const db=fakeDb();let meter=45100,calls=0;const h=createPassengerFlow(db,{routeFor:async()=>{calls++;return {distance:meter,duration:700}}});
  const send=m=>h("test-contact",m);
  await send(txt("1"));
- assert.match(await send(txt("Av. Maripá 2334")),/Qual é a cidade/);
+ assert.match(await send(txt("Av. Maripá 2334")),/não esse número no mapa/);
  const first=await send(pick);
- assert.equal(first.location.latitude,-24.724);assert.match(first.text,/embarque/);
+ assert.equal(first.location,null);assert.match(first.text,/embarque/);
  assert.equal(calls,0);
  const changed=await send(path(-24.721,-53.74,"Embarque corrigido"));
  assert.notEqual(first.buttons[0].id,changed.buttons[0].id);
@@ -40,7 +40,7 @@ test("keeps both confirmations mandatory; rejects a stale button; blocks 45.1 km
  const candidate=await send(dest);assert.match(candidate.text,/destino/);assert.equal(calls,0);
  assert.match(await send(btn(candidate.buttons[0].id)),/45,1 km.*Não vou calcular tarifa/s);
  assert.equal(db.tables.nave_wa_ride_requests[0].route_distance_m,null);
- assert.match(await send(btn(candidate.buttons[1].id)),/novo pino/);
+ assert.match(await send(btn(candidate.buttons[1].id)),/outro pino/);
  assert.match(await send(btn(candidate.buttons[0].id)),/mais recente/);
  const replacement=await send(path(-24.733,-53.75,"Destino corrigido"));
  meter=2200;
@@ -58,3 +58,4 @@ test("typed lookup needs a city and exactly matching street and number",async()=
  const ambiguous=createPrivateLookup({baseUrl:"https://geo.example/search",insideTestArea:()=>true,getJson:async()=>[entry("Toledo","2334"),entry("Toledo","2334",-24.73)]});
  assert.equal(await ambiguous("Av. Maripá 2334 Toledo"),null);
 });
+

@@ -3,7 +3,9 @@
 // Cotação apenas: sem criação de corrida, oferta a motorista ou cobrança.
 const {title,quoteCents,createRouteClient} = require("./primeira-classe");
 const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
-const {namedArea, createPrivateLookup, fromRow, confirmationCard, pointCommand} = require("./point-confirmation");
+const {fromRow, confirmationCard, pointCommand} = require("./point-confirmation");
+const { catalog } = require("./local-address");
+const { createHash } = require("node:crypto");
 const locks = new Map();
 const welcome = "Olá! ⚡ NAVE Primeira Classe. Envie *COTAR* para consultar o preço. A cotação não reserva uma corrida. Digite *PARAR* para não receber comunicados.";
 
@@ -21,9 +23,9 @@ function locationFrom(message) {
   if (message.type !== "location") return null;
   const lat = Number(message.location?.latitude);
   const lng = Number(message.location?.longitude);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  if (message.location?.latitude == null || message.location?.longitude == null || !Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
   const place = [message.location?.name, message.location?.address].filter(x=>typeof x==="string"&&x.trim()).join(" — ");
-  return { lat, lng, label: place ? clean(place) : "Localização enviada pelo WhatsApp" };
+  return { lat, lng, label: catalog.describePin({lat,lng}) || (place ? clean(place) : "Localização enviada pelo WhatsApp") };
 }
 function insideTestArea(lat, lng) {
   return lat >= -26.5 && lat <= -24.4 && lng >= -55.7 && lng <= -52.4;
@@ -33,19 +35,11 @@ async function getJson(url, headers, ms) {
   if (!response.ok) throw new Error("External route provider unavailable: " + response.status);
   return response.json();
 }
-const lookupAddress = createPrivateLookup({baseUrl:process.env.NAVE_PILOT_PRIVATE_GEOCODER_URL, getJson, insideTestArea});
 const maxPilotRouteMeters=35000;
+const mapCredit="\nDados: © OpenStreetMap — openstreetmap.org/copyright";
 
-async function pointFor(message, lookup = lookupAddress) {
-  const loc = locationFrom(message);
-  if (loc) return loc;
-  if (message.type !== "text") return null;
-  const label = clean(message.text?.body);
-  if (label.length < 5) return null;
-  return lookup ? lookup(label) : null;
-}
 const privateRoute = createRouteClient(process.env.NAVE_PRIVATE_OSRM_URL, getJson, process.env.NAVE_ROUTING_TOKEN);
-function createPassengerFlow(supabase, {resolve=(message)=>pointFor(message), routeFor=privateRoute}={}) {
+function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRoute}={}) {
   async function updateState(contactId, step, requestId) {
     errorCheck(await supabase.from("nave_wa_conversation_states").upsert({
       contact_id: contactId, request_id: requestId || null, step,
@@ -72,7 +66,7 @@ function createPassengerFlow(supabase, {resolve=(message)=>pointFor(message), ro
       .insert({ passenger_contact_id: contactId, status: "draft", quote_is_test_only: true })
       .select("id").single(), "create_test_request");
     await updateState(contactId, "awaiting_pickup", record.id);
-    return "NAVE ⚡ Vamos consultar o preço da Primeira Classe.\n\n*1/3 — Embarque*\nEnvie sua *localização pelo WhatsApp* (clipe 📎 → Localização) ou digite o endereço completo com cidade.\n\nAtendimento com cotação na região de Toledo.\nDigite *CANCELAR* a qualquer momento.";
+    return "NAVE ⚡ Vamos consultar o preço da Primeira Classe.\n\n*1/3 — Embarque*\nEnvie sua *localização pelo WhatsApp* (clipe 📎 → Localização) ou digite o endereço ou o nome de um lugar.\n\nAtendimento com cotação na região de Toledo.\nDigite *CANCELAR* a qualquer momento.";
   }
   async function loadRequest(state, contactId) {
     if (!state?.request_id) return null;
@@ -127,18 +121,41 @@ function createPassengerFlow(supabase, {resolve=(message)=>pointFor(message), ro
           [phase+"_confirmed_at"]:null,route_distance_m:null,route_duration_s:null,
           updated_at:new Date(Math.max(Date.now(),(Date.parse(req.updated_at)||0)+1)).toISOString(),
         }).eq("id",req.id).eq("status","draft"),"clear_unconfirmed_point");
-        return "Pode enviar o novo pino ou o endereço completo com cidade. Nenhuma tarifa foi calculada.";
+        return "Envie outro pino, o nome do lugar ou o endereço. Nenhuma tarifa foi calculada.";
       }
       if (answer !== "yes") {
-        if (message.type === "interactive" || /^(sim|nao|confirmar|corrigir)$/.test(cmd)) {
-          return previous ? confirmationCard(req,phase,previous) : "Envie o ponto para validar primeiro.";
-        }
-        if (message.type === "text" && !namedArea(text)) {
-          return "Qual é a cidade ou distrito desse endereço? Digite o endereço completo com cidade ou envie um pino pelo WhatsApp.";
-        }
+        const button=message.interactive?.button_reply?.id;
+        const selection=(typeof button==="string"?button:text).match(/^(?:nave_lugar_|lugar +)([0-9a-f]{14})[_ ](\d{1,5})$/i);
+        const revision=createHash("sha256").update(JSON.stringify([req.id,phase,req.updated_at])).digest("hex").slice(0,14);
         let point;
-        try { point=await resolve(message); }
-        catch (_) { return "Não consegui verificar o endereço agora. Envie um pino pelo WhatsApp."; }
+        if(selection) {
+          point=selection[1].toLowerCase()===revision ? catalog.places[Number(selection[2])] : null;
+          if(!point) return "Essa opção não vale mais. Digite o endereço de novo ou mande um pino.";
+          if(!point.specific) return "Encontrei *"+point.label+"*, mas não tenho a entrada exata no mapa. Envie o pino do ponto certo pelo WhatsApp. Nenhuma tarifa foi calculada.";
+        } else if (message.type === "interactive" || /^(sim|nao|confirmar|corrigir)$/.test(cmd)) {
+          return previous ? confirmationCard(req,phase,previous) : "Digite um endereço ou envie o pino primeiro.";
+        } else if(message.type==="text") {
+          const result=catalog.search(text);
+          if(result.kind==="point") point=result.point;
+          else if(result.kind==="places") {
+            const options=result.options;
+            if(options.length===1 && !options[0].p.specific)
+              return "Encontrei *"+options[0].p.label+"*, mas não tenho a entrada exata no mapa. Envie o pino do ponto certo pelo WhatsApp. Nenhuma tarifa foi calculada.";
+            const stable = options.filter(({p,id})=>p.specific || !catalog.places[id].specific);
+            if(stable.length!==options.length) return "Há mais de um lugar com o mesmo nome sem endereço suficiente pra distinguir. Envie o pino do ponto certo pelo WhatsApp.";
+            return {kind:"pilot_place_options", text:"Qual desses lugares?\n"+options.map(({p,id},n)=>
+              (n+1)+". "+p.label.slice(0,160)+" (responda LUGAR "+revision+" "+id+")"
+            ).join("\n")+"\nSe não for nenhum, envie um pino."+mapCredit,buttons:options.map(({id},n)=>({id:"nave_lugar_"+revision+"_"+id,title:"Opção "+(n+1)}))};
+          } else if(result.kind==="streets") {
+            return "Encontrei estas ruas. Envie o nome, o número e a cidade da opção certa:\n"+
+              result.options.map(s=>"• "+s.name+", "+s.city).join("\n")+
+              "\nSe não estiver na lista, envie o pino pelo WhatsApp."+mapCredit;
+          } else if(result.kind==="number_unmapped") {
+            return "Encontrei a rua, mas não esse número no mapa. Toque em 📎 Localização e envie o pino do ponto exato. Nenhuma tarifa foi calculada.";
+          }
+        } else {
+          try { point=await resolve(message); } catch (_) { return "Não consegui verificar o ponto agora. Envie outro pino pelo WhatsApp."; }
+        }
         if (!point || !insideTestArea(point.lat,point.lng)) {
           return "Não consegui identificar um ponto único e seguro. Toque em 📎 Localização e envie o pino certo. Nenhuma tarifa foi calculada.";
         }
@@ -154,7 +171,7 @@ function createPassengerFlow(supabase, {resolve=(message)=>pointFor(message), ro
           pickup_confirmed_at:new Date().toISOString(),updated_at:new Date().toISOString(),
         }).eq("id",req.id).eq("status","draft"),"confirm_pickup");
         await updateState(contactId,"awaiting_destination",req.id);
-        return "✅ Embarque confirmado. Agora envie o destino com a cidade ou o pino do destino.";
+        return "✅ Embarque confirmado. Agora digite o endereço ou lugar de destino, ou envie o pino.";
       }
       const pickup=fromRow(req,"pickup"),point=previous;
       let route;
@@ -203,4 +220,5 @@ function createPassengerFlow(supabase, {resolve=(message)=>pointFor(message), ro
   };
 }
 module.exports = { createPassengerFlow };
+
 

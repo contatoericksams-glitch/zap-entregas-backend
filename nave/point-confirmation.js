@@ -44,8 +44,9 @@ function revision(req,phase,point) {
 function confirmationCard(req,phase,point) {
  const id=revision(req,phase,point), code=id.slice(0,10).toUpperCase();
  const label=phase==="pickup"?"embarque":"destino";
- return {kind:"pilot_point_confirmation",location:{latitude:point.lat,longitude:point.lng,name:("NAVE · "+label),address:point.label.slice(0,180)},
-  text:"📍 É este o "+label+"? "+point.label+"\n\nConfira o pino antes de confirmar. Se precisar digitar, responda *CONFIRMAR "+code+"* ou *CORRIGIR "+code+"*.",
+ const unidentified=point.label==="Localização enviada pelo WhatsApp";
+ return {kind:"pilot_point_confirmation",location:unidentified?{latitude:point.lat,longitude:point.lng,name:("NAVE · "+label),address:point.label.slice(0,180)}:null,
+  text:"📍 Confirme o "+label+":\n"+(unidentified?"Pino enviado por você. Não consegui identificar o endereço escrito desse ponto. Confira o pino para confirmar.":point.label)+"\n\nSe precisar responder por texto: *CONFIRMAR "+code+"* ou *CORRIGIR "+code+"*.",
   buttons:[{id:"nave_point_yes_"+id,title:"Confirmar"},{id:"nave_point_no_"+id,title:"Corrigir"}]};
 }
 function pointCommand(message,req,phase,point) {
@@ -59,3 +60,4 @@ function pointCommand(message,req,phase,point) {
  return text[2].toLowerCase()===id.slice(0,10)?(text[1].toLowerCase()==="confirmar"?"yes":"no"):"stale";
 }
 module.exports={namedArea,createPrivateLookup,fromRow,confirmationCard,pointCommand};
+
