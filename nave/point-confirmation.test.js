@@ -29,9 +29,9 @@ test("keeps both confirmations mandatory; rejects a stale button; blocks 45.1 km
  const db=fakeDb();let meter=45100,calls=0;const h=createPassengerFlow(db,{routeFor:async()=>{calls++;return {distance:meter,duration:700}}});
  const send=m=>h("test-contact",m);
  await send(txt("1"));
- assert.match(await send(txt("Av. Maripá 2334")),/não esse número no mapa/);
+ assert.match(await send(txt("Av. Maripá 2334")),/não confirmei o número no mapa/);
  const first=await send(pick);
- assert.equal(first.location,null);assert.match(first.text,/embarque/);
+ assert.equal(first.location.latitude,-24.724);assert.match(first.text,/embarque/);
  assert.equal(calls,0);
  const changed=await send(path(-24.721,-53.74,"Embarque corrigido"));
  assert.notEqual(first.buttons[0].id,changed.buttons[0].id);
@@ -59,3 +59,15 @@ test("typed lookup needs a city and exactly matching street and number",async()=
  assert.equal(await ambiguous("Av. Maripá 2334 Toledo"),null);
 });
 
+test("a previously sent pin can be labelled in writing without replacing coordinates",async()=>{
+ const db=fakeDb();const s=createPassengerFlow(db,{routeFor:async()=>{throw Error("should not route")}});
+ const send=m=>s("local-fixture",m);
+ await send(txt("COTAR"));
+ const first=await send(path(-24.721,-53.741));
+ const fixed=await send(txt("ENDEREÇO: Rua Fictícia, 42, Toledo"));
+ assert.match(fixed.text,/Endereço informado por você: Rua Fictícia, 42, Toledo/);
+ assert.equal(fixed.location.latitude,-24.721);
+ assert.equal(fixed.location.longitude,-53.741);
+ assert.match(await send(btn(first.buttons[0].id)),/mais recente/);
+ assert.match(await send(btn(fixed.buttons[0].id)),/Embarque confirmado/);
+});

@@ -43,7 +43,7 @@ app.get("/healthz", (_req, res) => res.status(200).json({
   service: "nave-whatsapp",
   running: true,
   integrationReady: canReceive(),
-  quoteMode: "primeira-classe-confirmed-pins", addressSuggestions:"local-2026-12",
+  quoteMode: "primeira-classe-confirmed-pins", addressSuggestions:"local-2026-12", addressPinFallback:true,
   commercialRidesEnabled: false,
 }));
 

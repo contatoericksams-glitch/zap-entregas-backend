@@ -36,6 +36,10 @@ async function getJson(url, headers, ms) {
   return response.json();
 }
 const maxPilotRouteMeters=35000;
+const statedPrefix="Endereço informado por você: ";
+function statedAddress(value) {
+  return clean(value).replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069*_~`<>]/g," ").replace(/\s+/g," ").trim().slice(0,145);
+}
 const mapCredit="\nDados: © OpenStreetMap — openstreetmap.org/copyright";
 
 const privateRoute = createRouteClient(process.env.NAVE_PRIVATE_OSRM_URL, getJson, process.env.NAVE_ROUTING_TOKEN);
@@ -124,6 +128,17 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
         return "Envie outro pino, o nome do lugar ou o endereço. Nenhuma tarifa foi calculada.";
       }
       if (answer !== "yes") {
+        const waitingPin = previous===null && String(req[phase+"_label"]||"").startsWith(statedPrefix);
+        const requestPin = "Toque em 📎 Localização e envie o pino do ponto exato.";
+        async function rememberAndAskForPin(value) {
+          const label=statedPrefix+statedAddress(value);
+          errorCheck(await supabase.from("nave_wa_ride_requests").update({
+            [phase+"_label"]:label,[phase+"_lat"]:null,[phase+"_lng"]:null,[phase+"_confirmed_at"]:null,
+            route_distance_m:null,route_duration_s:null,
+            updated_at:new Date(Math.max(Date.now(),(Date.parse(req.updated_at)||0)+1)).toISOString(),
+          }).eq("id",req.id).eq("status","draft"),"save_address_waiting_pin");
+          return "Anotei o endereço, mas não confirmei o número no mapa. "+requestPin+" Não precisa digitar o endereço de novo. Nenhuma tarifa foi calculada.";
+        }
         const button=message.interactive?.button_reply?.id;
         const selection=(typeof button==="string"?button:text).match(/^(?:nave_lugar_|lugar +)([0-9a-f]{14})[_ ](\d{1,5})$/i);
         const revision=createHash("sha256").update(JSON.stringify([req.id,phase,req.updated_at])).digest("hex").slice(0,14);
@@ -135,7 +150,19 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
         } else if (message.type === "interactive" || /^(sim|nao|confirmar|corrigir)$/.test(cmd)) {
           return previous ? confirmationCard(req,phase,previous) : "Digite um endereço ou envie o pino primeiro.";
         } else if(message.type==="text") {
-          const result=catalog.search(text);
+          const manual=text.match(/^endere[cç]o\s*[:=-]\s*(.+)$/i);
+          if (manual) {
+            const label=statedAddress(manual[1]);
+            if (!/\p{L}{3}/u.test(label) || !/\b[0-9]{1,6}[a-z]?\b/i.test(label))
+              return "Digite ENDEREÇO: seguido de rua, número e bairro ou cidade.";
+            if (previous?.label === "Localização enviada pelo WhatsApp")
+              point={...previous,label:statedPrefix+label};
+            else return rememberAndAskForPin(label);
+          } else if (/^\d{1,6}[a-z]?$/.test(cmd)) {
+            return waitingPin ? "Já anotei o endereço completo. Agora só falta o pino. "+requestPin
+              : "Só o número não identifica o local. Envie rua e número juntos, ou mande o pino.";
+          }
+          const result=point?{kind:"point",point}:catalog.search(text);
           if(result.kind==="point") point=result.point;
           else if(result.kind==="places") {
             const options=result.options;
@@ -151,10 +178,10 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
               result.options.map(s=>"• "+s.name+", "+s.city).join("\n")+
               "\nSe não estiver na lista, envie o pino pelo WhatsApp."+mapCredit;
           } else if(result.kind==="number_unmapped") {
-            return "Encontrei a rua, mas não esse número no mapa. Toque em 📎 Localização e envie o pino do ponto exato. Nenhuma tarifa foi calculada.";
+            return rememberAndAskForPin(text);
           }
         } else {
-          try { point=await resolve(message); } catch (_) { return "Não consegui verificar o ponto agora. Envie outro pino pelo WhatsApp."; }
+          try { point=await resolve(message);if(point&&waitingPin)point={...point,label:req[phase+"_label"]}; } catch (_) { return "Não consegui verificar o ponto agora. Envie outro pino pelo WhatsApp."; }
         }
         if (!point || !insideTestArea(point.lat,point.lng)) {
           return "Não consegui identificar um ponto único e seguro. Toque em 📎 Localização e envie o pino certo. Nenhuma tarifa foi calculada.";

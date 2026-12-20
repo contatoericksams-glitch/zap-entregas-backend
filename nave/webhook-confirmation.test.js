@@ -71,8 +71,11 @@ test("webhook: sends two pin cards, deduplicates delivery and quotes only confir
   assert.equal(outgoing.length,0);
   assert.equal(db.tables.has("nave_wa_contacts"),false);
   await run(txt("1"));
-  assert.match((await run(txt("Av. Maripá 2334"))).text.body,/não esse número no mapa/);
-  await run(point(-24.724,-53.742),{id:"test-pickup"});
+  assert.match((await run(txt("Av. Maripá 2334"))).text.body,/não confirmei o número no mapa/);
+  assert.match((await run(txt("2334"))).text.body,/Agora só falta o pino/);
+  assert.equal(routes.length,0);
+  const pickupResponse=await run(point(-24.724,-53.742),{id:"test-pickup"});
+  assert.match(pickupResponse.interactive.body.text,/Endereço informado por você: Av\. Maripá 2334/);
   const [pickup]=verifyPin();
   const count=outgoing.length;
   await run(point(-24.724,-53.742),{id:"test-pickup"});
