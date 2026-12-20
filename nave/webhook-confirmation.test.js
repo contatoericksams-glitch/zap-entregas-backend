@@ -170,11 +170,12 @@ test("official signed webhook routes one full AI test without any database write
   assert.equal(modelCalls.length,0);
   assert.equal(await run("Quero ir pra o Max atacadista",{id:"synthetic-start"}),200);
   assert.equal(await run("Quero ir pra o Max atacadista",{id:"synthetic-start"}),200);
-  for(const msg of ["sim","Rodoviária","sim","chamar motorista","chegou","iniciar corrida","finalizar"]) assert.equal(await run(msg),200,msg);
+  for(const msg of ["Boa tarde, tudo bem?","sim","Rodoviária","sim","chamar motorista","chegou","iniciar corrida","finalizar"]) assert.equal(await run(msg),200,msg);
   assert.equal(normalDriver,0);
   assert.equal(normalPassenger,0);
-  assert.equal(modelCalls.length,8);
-  assert.equal(outgoing.length,8);
+  assert.equal(modelCalls.length,9);
+  assert.equal(outgoing.length,9);
+  assert.match(outgoing[1].text.body,/Boa tarde!.*Destino: Max Atacadista/);
   assert.match(outgoing[0].text.body,/Avenida Ministro Cirne Lima, 4022, Jardim Tocantins, Toledo/);
   assert.ok(outgoing.every(msg=>msg.to===sender&&msg.text.body.startsWith("*SIMULAÇÃO NAVE* · IA")));
   assert.match(outgoing.at(-1).text.body,/nada foi cobrado/);
@@ -183,5 +184,5 @@ test("official signed webhook routes one full AI test without any database write
   assert.equal(outgoing.at(-1).text.body,"regular");
   assert.equal(normalDriver,1);
   assert.equal(normalPassenger,1);
-  assert.equal(modelCalls.length,8);
+  assert.equal(modelCalls.length,9);
 });

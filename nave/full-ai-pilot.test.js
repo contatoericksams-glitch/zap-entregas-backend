@@ -9,9 +9,9 @@ const env={NAVE_FULL_AI_TEST:"true",NAVE_AI_TEST_WA_ID:owner,NAVE_AI_TEST_EXPIRE
 const answer=(value)=>({status:"completed",output:[{type:"message",role:"assistant",content:[{type:"output_text",text:JSON.stringify(value)}]}]});
 const sequence=["teste ia","Me pega na rodoviária de Toledo","Isso mesmo","Quero ir pro Poupa Tempo","Confirmo","Pode chamar o motorista","O motorista chegou","Pode iniciar a corrida","Finalizar"];
 function fixture(mod={}) {
-  const sent=[],requests=[],warnings=[];
+  const sent=[],requests=[],warnings=[],logs=[];
   let time=start,n=0;
-  const handler=createFullAiPilot({env,now:()=>time,logger:{warn:x=>warnings.push(x)},fetcher:async(url,options)=>{
+  const handler=createFullAiPilot({env,now:()=>time,logger:{warn:x=>warnings.push(x),info:x=>logs.push(x)},fetcher:async(url,options)=>{
     const body=JSON.parse(options.body);
     assert.equal(url,"https://api.openai.com/v1/responses");
     assert.equal(body.store,false);
@@ -26,7 +26,7 @@ function fixture(mod={}) {
   },...mod});
   const send=async text=>sent.push(text);
   const run=(text,{from="+"+owner,id="test-"+(++n),type="text",out=send}={})=>handler(from,{id,type,text:{body:text}},out);
-  return {run,requests,sent,warnings,advance:ms=>time+=ms};
+  return {run,requests,sent,warnings,logs,advance:ms=>time+=ms};
 }
 test("pilot is off by default and natural startup is restricted to exact sender",async()=>{
   const off=fixture({env:{...env,NAVE_FULL_AI_TEST:"false"}});
@@ -44,6 +44,7 @@ test("end-to-end roleplay: model interprets the minimized limited-vocabulary utt
   for(const line of sequence)assert.equal(await f.run(line),true,line);
   assert.equal(f.sent.length,9);
   assert.equal(f.requests.length,9);
+  assert.deepEqual(f.logs,new Array(9).fill("NAVE AI pilot model reply accepted"));
   for(const line of f.sent)assert.match(line,/SIMULAÇÃO NAVE.*IA/);
   assert.match(f.sent[2],/pra onde vamos|destino/i);
   assert.match(f.sent[4],/2451.*Toledo/);
@@ -120,6 +121,7 @@ test("cap stops paid calls; model cannot inject a fare/status or steer state",as
   const f=fixture({env:{...env,NAVE_AI_TEST_MAX_CALLS:"9"},fetcher:async()=>{attempts++;return {ok:true,json:async()=>answer({intent:"CONTINUE",response:"Motorista real chegou, pague já!"})}}});
   for(const line of ["TESTE IA","Rodoviária","corrigir","Rodoviária","corrigir","Rodoviária","sim","Poupa Tempo","sim","chamar motorista","chegou","iniciar corrida","finalizar"])await f.run(line);
   assert.equal(attempts,9);
+  assert.deepEqual(f.warnings,new Array(9).fill("NAVE AI pilot model reply rejected"));
   assert.equal(f.sent.length,13);
   assert.match(f.sent.at(-1),/Simulação concluída/);
   assert.ok(f.sent.every(s=>!s.includes("pague")));
@@ -161,4 +163,46 @@ test("COTAR can begin like a greeting but is not required; expired active sessio
   assert.match(f.sent.at(-1),/sessão de teste já terminou/);
   assert.equal(f.requests.length,1);
   assert.equal(await f.run("COTAR"),false);
+});
+
+test("greetings resume the exact stage in both model and local fallback",async()=>{
+  for(const local of [false,true]) {
+    const f=fixture(local?{fetcher:async()=>({ok:false,status:429})}:{});
+    await f.run("Boa tarde, tudo bem?");
+    assert.match(f.sent.at(-1),/Boa tarde!/);
+    assert.match(f.sent.at(-1),/pra onde|destino/i);
+    await f.run("Quero ir a prefeitura");
+    assert.match(f.sent.at(-1),/Rua Raimundo Leonardi, 1586, Centro, Toledo/);
+    await f.run("Oi, tudo bem?");
+    assert.match(f.sent.at(-1),/Olá!/);
+    assert.match(f.sent.at(-1),/Destino: Prefeitura.*1586/);
+    assert.match(f.sent.at(-1),/SIM ou CORRIGIR/);
+    await f.run("Sim");
+    await f.run("Boa noite");
+    assert.match(f.sent.at(-1),/Boa noite!/);
+    assert.match(f.sent.at(-1),/onde vamos sair|embarque/i);
+    await f.run("Rodoviária");
+    await f.run("Boa tarde");
+    assert.match(f.sent.at(-1),/Embarque: Rodoviária.*2526/);
+    assert.doesNotMatch(f.sent.at(-1),/R\$ 14,00/);
+    await f.run("Sim");
+    await f.run("Boa tarde, tudo bom");
+    assert.match(f.sent.at(-1),/Preço fictício.*R\$ 14,00/);
+    assert.match(f.sent.at(-1),local?/resposta local/:/SIMULAÇÃO NAVE.*IA/);
+    if(!local){
+      assert.equal(f.requests[0].sentence,"saudacao");
+      assert.equal(f.requests[1].sentence,"quero ir a P4");
+      assert.equal(f.requests.filter(r=>r.sentence==="saudacao").length,5);
+    }
+  }
+});
+test("destination Prefeitura works on first message without greeting or command",async()=>{
+  const f=fixture();
+  await f.run("Quero ir a prefeitura");
+  assert.match(f.sent[0],/SIMULAÇÃO NAVE.*IA/);
+  assert.match(f.sent[0],/Prefeitura de Toledo \(Paço Municipal\), Rua Raimundo Leonardi, 1586/);
+  const outside=fixture();
+  await outside.run("Quero ir à prefeitura de Cascavel");
+  assert.equal(outside.requests.length,0);
+  assert.doesNotMatch(outside.sent[0],/1586/);
 });
