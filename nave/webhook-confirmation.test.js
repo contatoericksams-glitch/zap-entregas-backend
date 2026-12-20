@@ -130,3 +130,57 @@ test("webhook: sends two pin cards, deduplicates delivery and quotes only confir
   assert.equal(row.quote_is_test_only,true);
 });
 
+
+test("official signed webhook routes one full AI test without any database writes or dispatcher requests",async()=>{
+  const db=memoryDb(), outgoing=[], modelCalls=[], handlers=new Map();
+  const express=Object.assign(()=>({use(){},get(k,h){handlers.set("GET "+k,h)},post(k,h){handlers.set("POST "+k,h)},listen(){}}),{static(){},json(){}});
+  const sender="10000000003", phoneId="10000000004", secret="synthetic-local-test";
+  const fixtureEnv={META_APP_SECRET:secret,META_PHONE_NUMBER_ID:phoneId,META_ACCESS_TOKEN:"synthetic",WA_VERIFY_TOKEN:"synthetic",SUPABASE_URL:"https://synthetic.invalid",SUPABASE_SERVICE_ROLE_KEY:"synthetic",NAVE_FULL_AI_TEST:"true",NAVE_AI_TEST_WA_ID:sender,NAVE_AI_TEST_EXPIRES_AT:new Date(Date.now()+60000).toISOString(),OPENAI_API_KEY:"synthetic"};
+  let normalDriver=0,normalPassenger=0, n=0;
+  const mocks={express,"@supabase/supabase-js":{createClient:()=>db},"./driver_pilot":{createDriverPilot:()=>({handleDriverMessage:async()=>{normalDriver++;return null;}})},"./flow":{createPassengerFlow:()=>async()=>{normalPassenger++;return "regular";}}};
+  vm.runInNewContext(readFileSync(join(__dirname,"server.js"),"utf8"),{
+    __dirname,Buffer,URL,AbortSignal,console,process:{env:fixtureEnv},
+    require:(id)=>Object.hasOwn(mocks,id)?mocks[id]:require(id),
+    fetch:async(url,opts)=>{
+      const body=JSON.parse(opts.body);
+      if(url==="https://api.openai.com/v1/responses"){
+        const request=JSON.parse(body.input[1].content);
+        modelCalls.push(request);
+        assert.doesNotMatch(request.sentence,/10000000003|Rodoviária|Poupatempo|2451|2526/i);
+        const intent=Object.keys(request.responseOptions).at(-1);
+        return {ok:true,json:async()=>({status:"completed",output:[{type:"message",role:"assistant",content:[{type:"output_text",text:JSON.stringify({intent,response:request.responseOptions[intent][0]})}]}]})};
+
+      }
+      assert.match(url,new RegExp("/"+phoneId+"/messages$"));
+      outgoing.push(body);
+      return {ok:true};
+    },
+  });
+  const run=async(msg,{from=sender,phone=phoneId,sigValid=true,id="ai-"+(++n)}={})=>{
+    let status;
+    const body={entry:[{id:"synthetic",changes:[{value:{metadata:{phone_number_id:phone},messages:[{from,id,type:"text",text:{body:msg}}]}}]}]};
+    const rawBody=Buffer.from(JSON.stringify(body));
+    const sig="sha256="+createHmac("sha256",secret).update(rawBody).digest("hex");
+    await handlers.get("POST /webhook")({body,rawBody,get:()=>sigValid?sig:"invalid"},{sendStatus:x=>{status=x}});
+    return status;
+  };
+  assert.equal(await run("TESTE IA",{sigValid:false}),403);
+  assert.equal(await run("TESTE IA",{phone:"10000000005"}),200);
+  assert.equal(outgoing.length,0);
+  assert.equal(modelCalls.length,0);
+  assert.equal(await run("TESTE IA",{id:"synthetic-start"}),200);
+  assert.equal(await run("TESTE IA",{id:"synthetic-start"}),200);
+  for(const msg of ["Rodoviária","sim","Poupatempo","sim","chamar motorista","chegou","iniciar corrida","finalizar"]) assert.equal(await run(msg),200,msg);
+  assert.equal(normalDriver,0);
+  assert.equal(normalPassenger,0);
+  assert.equal(modelCalls.length,9);
+  assert.equal(outgoing.length,9);
+  assert.ok(outgoing.every(msg=>msg.to===sender&&msg.text.body.startsWith("*SIMULAÇÃO NAVE* · IA")));
+  assert.match(outgoing.at(-1).text.body,/nada foi cobrado/);
+  assert.equal(db.tables.size,1);
+  await run("TESTE IA",{from:"10000000009"});
+  assert.equal(outgoing.at(-1).text.body,"regular");
+  assert.equal(normalDriver,1);
+  assert.equal(normalPassenger,1);
+  assert.equal(modelCalls.length,9);
+});

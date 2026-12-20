@@ -5,6 +5,7 @@ const crypto = require("node:crypto");
 const { createClient } = require("@supabase/supabase-js");
 const { createPassengerFlow,probePublicRoute } = require("./flow");
 const { createDriverPilot } = require("./driver_pilot");
+const { createFullAiPilot, aiPilotConfigured } = require("./full-ai-pilot");
 
 const path = require("node:path");
 const app = express();
@@ -27,6 +28,7 @@ const supabase = config.supabaseUrl && config.supabaseServiceRole
   : null;
 const driverPilot = supabase ? createDriverPilot(supabase, sendWhatsAppMessage) : null;
 const handlePassengerMessage = supabase ? createPassengerFlow(supabase) : null;
+const handleFullAiPilot = createFullAiPilot({env:process.env,fetcher:fetch});
 
 app.use(express.json({
   limit: "128kb",
@@ -46,6 +48,7 @@ app.get("/healthz", (_req, res) => res.status(200).json({
   integrationReady: canReceive(),
   quoteMode: "primeira-classe-confirmed-pins", addressSuggestions:"local-2026-12", addressPinFallback:true, cnefeAddressIndex:true, destinationInput:"address-or-place", routingRetry:true, publicRouteProbe,
   commercialRidesEnabled: false,
+  aiPilotConfigured: aiPilotConfigured(process.env),
 }));
 
 app.get("/webhook", (req, res) => {
@@ -125,6 +128,7 @@ async function processWebhook(payload) {
       for (const message of value.messages || []) {
         const from = userPhone(message.from);
         if (!from || !message.id) continue;
+        if (await handleFullAiPilot(from,message,reply=>sendWhatsAppMessage(message.from,reply))) continue;
 
         const { data: contact, error: contactError } = await supabase
           .from("nave_wa_contacts").upsert(

@@ -1,0 +1,240 @@
+"use strict";
+
+// Pilot is deliberately disconnected from the database, router and dispatch.
+const endpoint="https://api.openai.com/v1/responses";
+const expect={
+  pickup:"Pra começar, me diga onde devo simular o embarque: Rodoviária de Toledo ou Poupatempo de Toledo?",
+  pickupConfirmation:"Confirma esse embarque? Responda SIM ou CORRIGIR.",
+  destination:"Agora me diga o destino: Rodoviária de Toledo ou Poupatempo de Toledo.",
+  destinationConfirmation:"Confirma esse destino? Responda SIM ou CORRIGIR.",
+  quote:"Quer simular o pedido? Diga CHAMAR MOTORISTA.",
+  dispatch:"A busca e a aceitação do motorista foram simuladas. Diga CHEGOU pra avançar.",
+  arrived:"O motorista fictício chegou. Diga INICIAR CORRIDA pra simular o embarque e a saída.",
+  underway:"A viagem fictícia começou. Diga FINALIZAR pra encerrar a simulação.",
+};
+const places={
+  terminal:"Rodoviária de Toledo, Rua Barão do Rio Branco, 2526, Centro, Toledo",
+  service:"Poupatempo Paraná, Rua Barão do Rio Branco, 2451, Centro, Toledo",
+};
+function normalize(input) {
+  return input.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim().replace(/[,.!?]/g," ").replace(/\s+/g," ").trim();
+}
+const dialogue={
+  pickup:["De onde vamos sair na simulação? Pode escolher a Rodoviária ou o Poupatempo.","Onde você quer embarcar no teste: Rodoviária ou Poupatempo?"],
+  pickupConfirmation:["É desse endereço que você quer sair?","Posso confirmar esse ponto de embarque?"],
+  destination:["E pra onde vamos? No teste, pode ser a Rodoviária ou o Poupatempo.","Qual é o destino da vez: Rodoviária ou Poupatempo?"],
+  destinationConfirmation:["É nesse endereço que você quer chegar?","Pode confirmar esse destino?"],
+  quote:["Quer que eu simule a busca por um motorista?","Posso avançar para a chamada simulada do motorista?"],
+  dispatch:["Quer ver como fica o aviso de chegada? Diga que o motorista chegou.","Quando estiver pronto, diga que o motorista chegou na simulação."],
+  arrived:["Quer simular a saída? Diga que podemos iniciar a corrida.","Podemos simular o começo da viagem?"],
+  underway:["Quando quiser simular a chegada ao destino, diga que podemos finalizar.","Quer encerrar a viagem simulada?"],
+  ended:["Pronto, chegamos ao fim do teste.","Essa foi a última etapa da demonstração."],
+};
+const allowedWords=new Set(("oi ola nave bom boa dia tarde noite tudo bem e eu me a o um uma de do da em na no pra pro para por favor "
+ +"pode queria quero preciso gostaria posso levar leva pegar pega sair vou ir vamos chegar vindo estou to embarcar embarque meu destino "
+ +"final ate ali sao aqui certo local endereco ponto la esse essa ele motorista chegou corrida chamar chame chama pedir peca solicitar reserve "
+ +"corrigir corrige arrumar mudar troca trocar nao confirmado confirmar confirmo esta ta isso mesmo sim fechado autorizado autoriza com certeza "
+ +"poderia iniciar comece comecar comeco inicio inicie iniciar seguir segue prosseguir prossiga finaliza finalizar acabou termina terminar "
+ +"encerrar encerra encerro cheguei pronto fim via perto depois antes mas sem outro outra qual quanto fica seguiram valor preco qual ok").split(" "));
+const actionWords={
+  pickupConfirmation:{YES:/\b(sim|confirmado|confirmar|confirmo|certo|isso mesmo|certeza|autorizado|autoriza|fechado|ok)\b/,NO:/\b(nao|corrigir|corrige|arrumar|mudar|troca|trocar|outro|outra)\b/},
+  destinationConfirmation:{YES:/\b(sim|confirmado|confirmar|confirmo|certo|isso mesmo|certeza|autorizado|autoriza|fechado|ok)\b/,NO:/\b(nao|corrigir|corrige|arrumar|mudar|troca|trocar|outro|outra)\b/},
+  quote:{CONTINUE:/\b(chamar|chame|chama|pedir|peca|solicitar|reserve|seguir|prossiga|prosseguir|confirmo|sim)\b/},
+  dispatch:{CONTINUE:/\b(chegou|cheguei)\b/},
+  arrived:{CONTINUE:/\b(iniciar|inicie|comece|comecar|embarque|embarcar|inicio)\b/},
+  underway:{CONTINUE:/\b(finaliza|finalizar|acabou|termina|terminar|encerrar|encerra|cheguei|fim)\b/},
+};
+const question=/^(?:qual|quanto|onde|sera|quando|como)\b/;
+function requestFor(stage, raw, session) {
+  const s=normalize(raw);
+  const slots=[];
+  const content=s.replace(/\b(rodoviaria|terminal rodoviario(?: alcido leonardi)?|poupa ?tempo)(?: (?:em |de )?toledo)?\b/g,(match,alias)=>{
+    const slot=alias.startsWith("poupa")?"P2":"P1";
+    slots.push(slot);return slot;
+  });
+  if(!content||content.split(" ").some(w=>w!=="P1"&&w!=="P2"&&!allowedWords.has(w)))return null;
+  const intents={CLARIFY:stage};
+  const negated=/\b(nao|sem|mas|depois|antes|via|perto)\b/.test(s);
+  if(stage==="pickup"||stage==="destination"){
+    const place=slots[0]==="P1"?"terminal":"service";
+    if(!negated && slots.length===1 && !question.test(s) && (stage!=="destination"||session.pickup!==place))
+      intents[slots[0]]=stage+"Confirmation";
+  } else if(stage==="pickupConfirmation"||stage==="destinationConfirmation"){
+    if(actionWords[stage].NO.test(s))intents.NO=stage.slice(0,-12);
+    if(!negated&&!slots.length&&!question.test(s)&&actionWords[stage].YES.test(s))intents.YES=stage==="pickupConfirmation"?"destination":"quote";
+  } else if(!negated&&!slots.length&&!question.test(s)&&actionWords[stage]?.CONTINUE?.test(s)){
+    intents.CONTINUE={quote:"dispatch",dispatch:"arrived",arrived:"underway",underway:"ended"}[stage];
+  }
+  return {stage,sentence:content,responseOptions:Object.fromEntries(Object.entries(intents).map(([intent,target])=>[intent,dialogue[target]])),intents};
+}
+function findPlace(text) {
+  const s=normalize(text);
+  const m=s.match(/^(?:(?:oi |nave )?(?:(?:eu )?(?:quero|queria|preciso) ir |vou |vou sair |me pega |pode me pegar |estou |to |quero embarcar |embarque |destino |quero |vai |me leva (?:ate )?))?(?:(?:da|do|na|no|pra|pro|para|a|ao|ate|pela|pelo) )?(?:(?:a|o) )?(rodoviaria|terminal rodoviario(?: alcido leonardi)?|poupa ?tempo)(?: (?:em |de )?toledo)?$/);
+  return !m?null:m[1].startsWith("poupa")?"service":"terminal";
+}
+const yes=new Set(["sim","isso","isso mesmo","confirmo","confirmar","pode","pode confirmar","esta certo","ta certo","certinho","correto","positivo"]);
+const no=new Set(["nao","nao e esse","nao e essa","corrigir","trocar","outro","outro endereco","ta errado","esta errado"]);
+function next(session, value) {
+  const text=normalize(value);
+  const step=session.step;
+  if(step==="pickup"||step==="destination"){
+    const id=findPlace(value);
+    if(!id)return null;
+    if(step==="destination"&&id===session.pickup)return {event:"same_place",body:"Para esta simulação, escolha um destino diferente do embarque. "+expect.destination,advance:false};
+    session[step]=id;
+    session.step=step+"Confirmation";
+    return {event:session.step,body:(step==="pickup"?"Embarque: ":"Destino: ")+places[id]+"\n\n"+expect[session.step]};
+  }
+  if(step==="pickupConfirmation"||step==="destinationConfirmation"){
+    if(no.has(text)){
+      session.step=step==="pickupConfirmation"?"pickup":"destination";
+      return {event:"correct_address",body:expect[session.step]};
+    }
+    if(!yes.has(text))return null;
+    if(step==="pickupConfirmation"){
+      session.step="destination";
+      return {event:"pickup_confirmed",body:expect.destination};
+    }
+    session.step="quote";
+    return {event:"sample_quote",body:"Embarque: "+places[session.pickup]+"\nDestino: "+places[session.destination]+"\n\nPreço fictício para demonstração: *R$ 14,00*. Não foi calculada uma tarifa real. "+expect.quote};
+  }
+  const valid={
+    quote:/^(?:chamar (?:(?:um|o) )?motorista|pode chamar(?: (?:(?:um|o) )?motorista)?|pedir corrida|seguir|aceito|confirmo|sim)$/,
+    dispatch:/^(?:chegou|motorista chegou|o motorista chegou|simular chegada)$/,
+    arrived:/^(?:iniciar(?: corrida)?|inicie (?:a )?corrida|pode iniciar(?: a corrida)?|simular embarque|embarquei)$/,
+    underway:/^(?:finalizar(?: corrida)?|encerrar corrida|cheguei|cheguei no destino|finaliza(?: a corrida)?)$/,
+  };
+  if(!valid[step]?.test(text))return null;
+  if(step==="quote"){session.step="dispatch";return {event:"mock_dispatch",body:expect.dispatch};}
+  if(step==="dispatch"){session.step="arrived";return {event:"mock_arrival",body:expect.arrived};}
+  if(step==="arrived"){session.step="underway";return {event:"mock_start",body:expect.underway};}
+  session.step="ended";
+  return {event:"mock_finish",body:"Simulação concluída. Nenhuma corrida foi solicitada, nenhum motorista foi acionado e nada foi cobrado."};
+}
+function turnFrom(response, request) {
+  if(response?.status!=="completed"||!Array.isArray(response.output))return null;
+  const blocks=response.output.filter(x=>x.type==="message"&&x.role==="assistant").flatMap(x=>x.content??[]);
+  if(blocks.length!==1||blocks[0].type!=="output_text"||typeof blocks[0].text!=="string"||blocks[0].text.length>220)return null;
+  try {
+    const obj=JSON.parse(blocks[0].text);
+    return obj&&Object.keys(obj).length===2&&Object.hasOwn(request.responseOptions,obj.intent)
+      &&request.responseOptions[obj.intent].includes(obj.response)?obj:null;
+  } catch (_) {return null;}
+}
+const canonical={P1:"rodoviaria",P2:"poupatempo",YES:"sim",NO:"corrigir"};
+const continuation={quote:"chamar motorista",dispatch:"chegou",arrived:"iniciar corrida",underway:"finalizar"};
+function copyPrompt(body,step,response){
+  if(!response)return body;
+  const prompt=expect[step];
+  const controls={
+    pickupConfirmation:"Responda SIM ou CORRIGIR.",destinationConfirmation:"Responda SIM ou CORRIGIR.",
+    quote:"Diga CHAMAR MOTORISTA.",dispatch:"Diga CHEGOU.",arrived:"Diga INICIAR CORRIDA.",underway:"Diga FINALIZAR.",
+  }[step];
+  const spoken=response+(controls?" "+controls:"");
+  return prompt&&body.endsWith(prompt)?body.slice(0,-prompt.length)+spoken:body+"\n\n"+spoken;
+}
+function aiPilotConfigured(env,at=Date.now()) {
+  return env.NAVE_FULL_AI_TEST==="true" && /^[1-9]\d{7,14}$/.test(String(env.NAVE_AI_TEST_WA_ID??""))
+    && Boolean(env.OPENAI_API_KEY) && Date.parse(env.NAVE_AI_TEST_EXPIRES_AT??"")>at;
+}
+function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.now,logger=console,timeoutMs=3500}={}) {
+  const sender=String(env.NAVE_AI_TEST_WA_ID??"");
+  const enabled=env.NAVE_FULL_AI_TEST==="true"&&/^[1-9]\d{7,14}$/.test(sender);
+  const maxConfigured=Number(env.NAVE_AI_TEST_MAX_CALLS??12);
+  const max=Number.isInteger(maxConfigured)&&maxConfigured>=9&&maxConfigured<=15?maxConfigured:12;
+  const duration=25*60*1000;
+  let session=null,queue=Promise.resolve(),calls=0,released=false;
+  const seen=new Map();
+  let fixedDeadline=null;
+  const sessionEndsAt=Date.parse(env.NAVE_AI_TEST_EXPIRES_AT??"");
+  const phrase=async (request)=>{
+    if(!env.OPENAI_API_KEY||calls>=max || now()>=fixedDeadline) return null;
+    calls++;
+    try {
+      const resp=await fetcher(endpoint,{
+        method:"POST",redirect:"error",signal:AbortSignal.timeout(timeoutMs),
+        headers:{Authorization:"Bearer "+env.OPENAI_API_KEY,"Content-Type":"application/json"},
+        body:JSON.stringify({model:"gpt-6-luna",store:false,max_output_tokens:160,reasoning:{effort:"none"},input:[
+          {role:"system",content:"Você é a voz do teste NAVE. Leia o estado e o texto em português reduzido a palavras públicas: P1 e P2 representam lugares públicos. Escolha a intenção autorizada que a frase expressa ou CLARIFY se não estiver clara. Retorne em response uma das falas oferecidas para a intenção escolhida. Não devolva texto inventado. Preços, endereços e estado real não estão disponíveis."},
+          {role:"user",content:JSON.stringify({stage:request.stage,sentence:request.sentence,responseOptions:request.responseOptions})},
+        ],text:{format:{type:"json_schema",name:"nave_pilot_turn",strict:true,schema:{
+          type:"object",properties:{intent:{type:"string",enum:Object.keys(request.responseOptions)},response:{type:"string"}},
+          required:["intent","response"],additionalProperties:false,
+        }}}}),
+      });
+      if(!resp.ok){
+        logger.warn("NAVE AI pilot provider status: "+([400,401,403,408,429,500,502,503,504].includes(resp.status)?resp.status:"other"));
+        return null;
+      }
+      return turnFrom(await resp.json(),request);
+    } catch (_) {
+      logger.warn("NAVE AI pilot provider unavailable");
+      return null;
+    }
+  };
+  const label=(body,model=false)=>"*SIMULAÇÃO NAVE*"+(model?" · IA":" · resposta local")+"\n"+body;
+  async function classify(message) {
+    const raw=message.type==="text"&&typeof message.text?.body==="string"?message.text.body:"";
+    const small=raw.length<=200?normalize(raw):"";
+    const start=small==="teste ia";
+    if(released&&!start)return null;
+    if(!session){
+      if(!start)return null;
+      if(!Number.isFinite(sessionEndsAt)||now()>=sessionEndsAt)return label("O horário autorizado pra este teste terminou ou não foi configurado.");
+      if(!env.OPENAI_API_KEY)return label("A chave da API não está configurada. Nenhuma IA foi acionada.");
+      fixedDeadline=Math.min(now()+duration,sessionEndsAt);
+      session={step:"pickup"};
+      const model=await phrase({stage:"pickup",sentence:"inicio a demonstracao",responseOptions:{CLARIFY:dialogue.pickup}});
+      return label(copyPrompt("Este teste não chama motorista nem cobra nada. Não envie endereço residencial, telefone, documentos ou pino. Digite SAIR TESTE para encerrar.\n\n"+expect.pickup,"pickup",model?.response),Boolean(model));
+    }
+    if(now()>=fixedDeadline&&session.step!=="ended")session.step="expired";
+    const stop=/^(?:sair teste|encerrar teste|cancelar|parar)$/.test(small);
+    if(stop){
+      session.step="ended";
+      return label("Teste encerrado. Nada foi solicitado nem cobrado. COTAR volta ao bot normal.");
+    }
+    if(session.step==="ended"||session.step==="expired"){
+      if(small==="cotar"){released=true;return null;}
+      return label("A sessão de teste já terminou. Nenhuma corrida foi solicitada. COTAR volta ao bot normal.");
+    }
+    if(start)return label("Este teste já está aberto. "+expect[session.step]);
+    const valid=raw.length>0&&raw.length<=200&&/^[\p{L}\s,.;!?]+$/u.test(raw);
+    if(!valid)return label("Por segurança, use apenas texto com os lugares públicos da demonstração. "+expect[session.step]);
+    const step=session.step;
+    const request=requestFor(step,raw,session);
+    if(request){
+      const model=await phrase(request);
+      if(model?.intent==="CLARIFY")return label("Não avancei no teste. "+model.response,true);
+      const intentText=model?.intent==="CONTINUE"?continuation[step]:canonical[model?.intent];
+      if(intentText){
+        const current=next(session,intentText);
+        if(current&&request.intents[model.intent]===session.step)
+          return label(copyPrompt(current.body,session.step,model.response),true);
+      }
+    }
+    const current=next(session,raw);
+    return label(current?.body||"Não avancei no teste. "+expect[session.step]);
+
+  }
+  return function handle(from,message,send) {
+    if(!enabled||from!== "+"+sender||typeof message.id!=="string"||message.id.length>200)return Promise.resolve(false);
+    const work=queue.then(async()=>{
+      const old=seen.get(message.id);
+      if(old){
+        if(old.reply&&!old.sent){await send(old.reply);old.sent=true;}
+        return true;
+      }
+      const reply=await classify(message);
+      if(reply===null)return false;
+      // Limit memory; once reached no user message can trigger another provider call.
+      if(seen.size>=256){session={step:"ended"};return true;}
+      const entry={reply,sent:false};
+      seen.set(message.id,entry);
+      await send(reply);entry.sent=true;
+      return true;
+    });
+    queue=work.catch(()=>null);
+    return work;
+  };
+}
+module.exports={createFullAiPilot,aiPilotConfigured};
