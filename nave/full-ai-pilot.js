@@ -172,6 +172,7 @@ function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.no
   const preview=previewModule?.contextual;
   const natural=preview&&env.NAVE_AI_CONTEXTUAL_MODEL==="true"?require("./natural-turn"):null;
   const brandFlow=preview&&env.NAVE_AI_CONTEXTUAL_PIX_DEMO==="true";
+  const online=preview&&env.NAVE_GOOGLE_PLACES_API_KEY?require("./public-place-search").publicPlaceSearch({key:env.NAVE_GOOGLE_PLACES_API_KEY,fetcher,now,logger}):null;
   let previous=null;
   let session=null,queue=Promise.resolve(),calls=0,released=false;
   const seen=new Map();
@@ -255,6 +256,14 @@ function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.no
         else if(["intake","quote"].includes(session.phase)&&spoken.action==="edit_pickup"&&/\b(?:corrige|corrigir|muda|troca|ajusta)\b/.test(m))normalized="corrigir embarque";
         else if(["intake","quote"].includes(session.phase)&&spoken.action==="edit_destination"&&/\b(?:corrige|corrigir|muda|troca|ajusta)\b/.test(m))normalized="corrigir destino";
         if(normalized){draft={...session,hint:{...session.hint},alternates:{...session.alternates}};text=preview(draft,normalized);}
+      }
+      if(online&&valid&&draft.phase==="intake"){
+        const role=draft.ask;
+        if(role&&!draft[role]&&draft.hint[role]&&!draft.alternates?.[role]&&draft.hint[role]!==session.hint[role]){
+          const place=await online(draft.hint[role],fixedDeadline);
+          if(now()>=fixedDeadline)return null;
+          if(place)text=previewModule.offerPublicPlace(draft,role,place)??text;
+        }
       }
       session=draft;
       const ack=spoken&&natural.safeAck(spoken.ack);

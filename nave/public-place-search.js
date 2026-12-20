@@ -1,0 +1,77 @@
+"use strict";
+
+const endpoint="https://places.googleapis.com/v1/places:searchText";
+const fold=s=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim().replace(/\s+/g," ");
+const categories=/^(igreja|paroquia|catedral|capela|santuario|churrascaria|restaurante|pizzaria|lanchonete|padaria|mercado|supermercado|atacadao|atacadista|farmacia|hospital|upa|posto|colegio|escola|creche|universidade|faculdade|shopping|hotel|pousada|academia|parque|praca|teatro|terminal|rodoviaria|clube|clinica|laboratorio|empresa|loja) /;
+const cityNames={"toledo":"Toledo","ouro verde do oeste":"Ouro Verde do Oeste","novo sobradinho":"Novo Sobradinho"};
+const ordinary=new Set("a as o os de do da das dos e em no na pra pro minha meu sua seu aqui la perto algum alguma esse essa um uma uma loja centro bairro qual onde fica diga pode igreja farmacia hospital mercado escola colegio".split(" "));
+
+function publicQuery(hint){
+  if(typeof hint!=="string"||hint.length>85||!
+    /^[\p{L}\d\s.'-]+$/u.test(hint))return null;
+  let name=fold(hint).replace(/[.']+$/g,"");
+  const area=name.match(/\s+(ouro verde(?: do oeste)?|novo sobradinho|toledo)(?:\s+pr)?$/);
+  if(area)name=name.slice(0,area.index).trim();
+  const city=area?.[1].startsWith("ouro verde")?"Ouro Verde do Oeste":cityNames[area?.[1]]??"Toledo";
+  if(!categories.test(name)||/\b(?:rua|avenida|rodovia|travessa|quadra|lote|apto|minha|meu|cpf|rg|telefone|whatsapp|endereco|pino|residencia|arroba|senha|pix|casa|junto|busca|encontre|ignore|instrucoes)\b/.test(name))return null;
+  const words=name.split(" ");
+  if(words.length>8||!words.slice(1).some(w=>!ordinary.has(w)&&/[a-z]{2,}/.test(w))||/\d{3,}/.test(name))return null;
+  return {name,city};
+}
+const fields="places.id,places.displayName,places.formattedAddress,places.googleMapsUri,places.addressComponents,places.businessStatus";
+const clean=s=>typeof s==="string"?s.trim().replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069*_`~<>]/g," ").replace(/\s+/g," "):"";
+function googleLink(place){
+ try{
+  const url=new URL(place.googleMapsUri);
+  if(url.protocol==="https:"&&!url.username&&!url.password&&!url.port&&["maps.google.com","www.google.com","google.com","maps.app.goo.gl"].includes(url.hostname)&&url.href.length<=400)
+    return url.href;
+ }catch{}
+ return /^[-\w]{6,120}$/.test(place.id??"")?"https://www.google.com/maps/search/?api=1&query=local&query_place_id="+encodeURIComponent(place.id):null;
+}
+function parsePlaces(payload,query){
+  const area=fold(query.city);
+  const wordz=query.name.split(" ").slice(1).filter(w=>!ordinary.has(w)&&w.length>1);
+  const found=[];
+  for(const place of Array.isArray(payload?.places)?payload.places.slice(0,3):[]){
+    const name=clean(place.displayName?.text), address=clean(place.formattedAddress);
+    const locality=(Array.isArray(place.addressComponents)?place.addressComponents:[]).filter(x=>x.types?.some(t=>["locality","administrative_area_level_2","sublocality","sublocality_level_1"].includes(t))).map(x=>typeof x.longText==="string"?fold(x.longText):"");
+    const formatted=fold(address);
+    const cityInAddress=formatted.split(",").some(x=>x.trim().replace(/\s*-\s*pr.*$/,"")===area);
+    const isCovered=locality.includes(area)||cityInAddress;
+    if(!isCovered||!/(?:\bparana\b|\bpr\b)/.test(formatted)||place.businessStatus==="CLOSED_PERMANENTLY"||
+       !name||name.length>90||!address||address.length>165)continue;
+    const candidateName=fold(name).split(/[^a-z0-9]+/);
+    if(!wordz.some(w=>candidateName.includes(w)))continue;
+    const source=googleLink(place);
+    if(!source)continue;
+    const exact=wordz.every(w=>candidateName.includes(w));
+    found.push({name,address,label:name+" · "+address,source,exact});
+  }
+  const dedup=[...new Map(found.map(p=>[fold(p.name)+"|"+fold(p.address),p])).values()];
+  const exact=dedup.filter(p=>p.exact);
+  const best=exact.length?exact:dedup;
+  return best.length===1?best[0]:best.length?{options:best.slice(0,2)}:null;
+}
+function publicPlaceSearch({key,fetcher=globalThis.fetch,logger=console,now=Date.now,limit=2,timeoutMs=5000}){
+  let used=0;
+  const attempted=new Set();
+  return async (hint, deadline)=>{
+    const query=publicQuery(hint);
+    if(!query||!key||now()>=deadline||used>=limit)return null;
+    const id=query.name+"|"+query.city;
+    if(attempted.has(id))return null;
+    attempted.add(id);used++;
+    try{
+      const resp=await fetcher(endpoint,{method:"POST",redirect:"error",signal:AbortSignal.timeout(timeoutMs),
+        headers:{"X-Goog-Api-Key":key,"X-Goog-FieldMask":fields,"Content-Type":"application/json"},
+        body:JSON.stringify({textQuery:query.name+" em "+query.city+", Paraná, Brasil",languageCode:"pt-BR",regionCode:"BR",pageSize:3})
+      });
+      if(!resp.ok){logger.warn("NAVE Google Places provider status "+([400,401,403,429,500,502,503].includes(resp.status)?resp.status:"other"));return null;}
+      const result=parsePlaces(await resp.json(),query);
+      if(result)logger.info?.("NAVE Google Places located public candidate");
+      else logger.warn("NAVE Google Places no local candidate");
+      return now()<deadline?result:null;
+    }catch{logger.warn("NAVE Google Places unavailable");return null;}
+  };
+}
+module.exports={publicQuery,parsePlaces,publicPlaceSearch};

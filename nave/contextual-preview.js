@@ -46,7 +46,7 @@ function point(input){
   }
   return {detail:"Não achei esse número com segurança. Me diz o bairro certo, sem precisar repetir a rua."};
 }
-const lead=/^(?:nave[,!\s]+)?(?:(?:quero|queria|preciso) ir\s+|(?:me leva|vou)(?:\s+(?:l[aá]|ali))?\s+)?(?:pra|pro|para|até)\s+/iu;
+const lead=/^(?:nave[,!\s]+)?(?:(?:quero|queria|preciso) ir\s+|(?:me leva|vou)(?:\s+(?:l[aá]|ali))?\s+)?(?:pra|pro|para|até|na|no|ao|à)\s+/iu;
 const origin=/^(?:(?:me pega|pode me pegar|estou|tô|to)\s+(?:na|no|em)|embarque\s*:|saindo\s+(?:da|do|de))\s*/iu;
 function summary(s){
   return "Embarque: "+s.pickup+"\nDestino: "+s.destination;
@@ -144,7 +144,7 @@ function contextual(s,raw){
     }
     return hi+summary(s)+"\n\nEstá certo ou quer corrigir o embarque ou o destino?";
   }
-  if(s.ask&&s.alternates?.[s.ask]&&!body.includes("?")&&/^(?:sim|isso(?: mesmo)?|e esse(?: mesmo)?|e ai(?: mesmo)?|correto|confirmo|certinho)$/.test(t)){
+  if(s.ask&&s.alternates?.[s.ask]&&!body.includes("?")&&/^(?:sim|isso(?: mesmo)?|e esse(?: mesmo)?|e ai(?: mesmo)?|exatamente|certinho|correto|confirmo|certinho)$/.test(t)){
     const key=s.ask;s[key]=s.alternates[key];s.alternates[key]=null;s.hint[key]=null;
     return write(s,{},hi);
   }
@@ -165,7 +165,7 @@ function contextual(s,raw){
       return hi+"Mantive o que você já mandou. Qual é o bairro certo ou o novo endereço?";
   }
   if(/^(?:quanto|qual|como|onde)\b/.test(t)||body.includes("?"))return write(s,{},hi);
-  if(/^\p{L}/u.test(body))return write(s,{[s.ask??(s.brandFlow?"pickup":"destination")]:body},hi);
+  if(/^\p{L}/u.test(body))return write(s,{[s.ask??(s.brandFlow&&streetPrefix.test(body)?"pickup":"destination")]:body},hi);
   return write(s,{},hi);
 }
 function pickupPin(s,location){
@@ -181,4 +181,16 @@ function pickupPin(s,location){
   s.ask=s.destination?null:"destination";
   return s.destination?summary(s)+"\n\nConfirma esse ponto de embarque e o destino?":"Recebi o pino de embarque. Pra onde vamos? Pode escrever o endereço ou o nome do lugar.";
 }
-module.exports={contextual,pickupPin};
+function offerPublicPlace(s,role,place){
+  if(place.options){
+    return "Encontrei mais de um resultado no Google Maps:\n"+place.options.map(p=>"• "+p.label+"\n"+p.source).join("\n")+"\nQual deles? Você pode me dizer a rua ou o nome da unidade.";
+  }
+  const other=role==="pickup"?"destination":"pickup";
+  if(s[role]||s.phase!=="intake"||!s.hint[role]||place.label===s[other])return null;
+  s.alternates??={};
+  s.alternates[role]=place.label;
+  s.ask=role;
+  const subject=role==="pickup"?"É aí que te pego?":"É esse o destino?";
+  return "Achei no Google Maps: *"+place.label+"*. "+subject+"\nGoogle Maps: "+place.source;
+}
+module.exports={contextual,pickupPin,offerPublicPlace};

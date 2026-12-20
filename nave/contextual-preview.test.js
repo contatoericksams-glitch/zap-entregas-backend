@@ -148,3 +148,40 @@ test("approved preview: one opening question, typed destination, Pix only, separ
  await run("g","Valeu");
  assert.equal(calls.filter(m=>m.includes("A sua nave chegou")).length,1);
 });
+test("Google fallback only gets public place name and keeps passenger approval",async()=>{
+ const ready=Date.UTC(2026,11,20,21);
+ const out=[], calls=[];
+ const handle=createFullAiPilot({now:()=>ready,env:{NAVE_FULL_AI_TEST:"true",NAVE_AI_CONTEXTUAL_PREVIEW:"true",NAVE_GOOGLE_PLACES_API_KEY:"synthetic-key",NAVE_AI_TEST_WA_ID:owner,NAVE_AI_TEST_EXPIRES_AT:new Date(ready+60000).toISOString(),OPENAI_API_KEY:"synthetic"},logger:{info(){},warn(){}},fetcher:async(url,opts)=>{
+   assert.equal(url,"https://places.googleapis.com/v1/places:searchText");
+   assert.equal(opts.headers["X-Goog-Api-Key"],"synthetic-key");
+   assert.match(opts.headers["X-Goog-FieldMask"],/places\.displayName/);
+   const p=JSON.parse(opts.body);
+   assert.deepEqual(p,{textQuery:"igreja zosa em Toledo, Paraná, Brasil",languageCode:"pt-BR",regionCode:"BR",pageSize:3});
+   assert.doesNotMatch(opts.body,/2526|10000000000|barão/i);
+   calls.push(p);
+   return {ok:true,json:async()=>({places:[{id:"public-fixture",displayName:{text:"Igreja Zōsa"},formattedAddress:"Av. José João Muraro, 1800 - Jardim Porto Alegre, Toledo - PR, 85906-370, Brasil",googleMapsUri:"https://www.google.com/maps/search/?api=1&query=Igreja+Zosa"}]})};
+ }});
+ const run=(id,body)=>handle("+"+owner,{id,type:"text",text:{body}},async msg=>out.push(msg));
+ await run("a","Me pega na Rodoviária");
+ await run("b","igreja zosa Toledo");
+ assert.match(out.at(-1),/Igreja Zōsa[^\n]+1800[\s\S]*www.google.com\/maps/);
+ assert.doesNotMatch(out.at(-1),/R\$/);
+ await run("b","igreja zosa Toledo");
+ await run("c","É esse mesmo");
+ assert.match(out.at(-1),/Embarque: Rodoviária[^\n]+\nDestino: Igreja Zōsa/);
+ assert.doesNotMatch(out.at(-1),/R\$/);
+ await run("d","Exatamente");
+ assert.match(out.at(-1),/R\$ 14,00/);
+ assert.equal(calls.length,1);
+});
+test("Google result must match the typed public name and be within the requested municipality",()=>{
+ const {publicQuery,parsePlaces}=require("./public-place-search");
+ for(const s of ["Rua Fulano 49","casa da sogra","Igreja Zosa meu telefone 45999999999","Igreja Zosa Rua Maranhão 510"])assert.equal(publicQuery(s),null,s);
+ const q=publicQuery("Igreja Zosa");
+ const row={id:"fixture-id",displayName:{text:"Igreja Zōsa"},formattedAddress:"Rua X, 1, Cascavel - PR, Brasil"};
+ assert.equal(parsePlaces({places:[row]},q),null);
+ const toledo={...row,formattedAddress:"Rua X, 1, Toledo - PR, Brasil"};
+ assert.ok(parsePlaces({places:[toledo]},q));
+ assert.equal(parsePlaces({places:[{...toledo,displayName:{text:"Outra Igreja"}}]},q),null);
+ assert.equal(parsePlaces({places:[toledo,{...toledo,formattedAddress:"Rua Y, 2, Toledo - PR, Brasil"}]},q).options.length,2);
+});
