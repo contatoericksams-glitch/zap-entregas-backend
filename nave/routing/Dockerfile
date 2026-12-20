@@ -1,4 +1,4 @@
-FROM ghcr.io/project-osrm/osrm-backend:v26.10.0 AS extract
+FROM ghcr.io/project-osrm/osrm-backend:26.10.0-debian AS extract
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl osmium-tool && rm -rf /var/lib/apt/lists/*
 RUN mkdir /routing-data && curl --fail --location --retry 2 --max-time 300 \
@@ -9,7 +9,7 @@ RUN mkdir /routing-data && curl --fail --location --retry 2 --max-time 300 \
   && osrm-partition -t 2 /routing-data/nave.osrm \
   && osrm-customize -t 2 /routing-data/nave.osrm \
   && rm /routing-data/nave.osm.pbf
-FROM ghcr.io/project-osrm/osrm-backend:v26.10.0
+FROM ghcr.io/project-osrm/osrm-backend:26.10.0-debian
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends nodejs && rm -rf /var/lib/apt/lists/*
 COPY --from=extract /routing-data /routing-data
