@@ -28,15 +28,16 @@ function fixture(mod={}) {
   const run=(text,{from="+"+owner,id="test-"+(++n),type="text",out=send}={})=>handler(from,{id,type,text:{body:text}},out);
   return {run,requests,sent,warnings,advance:ms=>time+=ms};
 }
-test("pilot is off by default, exact-sender only, and does not start on ordinary text",async()=>{
+test("pilot is off by default and natural startup is restricted to exact sender",async()=>{
   const off=fixture({env:{...env,NAVE_FULL_AI_TEST:"false"}});
   assert.equal(await off.run("TESTE IA"),false);
   assert.equal(off.sent.length,0);
   const f=fixture();
   assert.equal(await f.run("TESTE IA",{from:"+10000000001"}),false);
-  assert.equal(await f.run("oi"),false);
-  assert.equal(f.sent.length,0);
-  assert.equal(f.requests.length,0);
+  assert.equal(await f.run("oi"),true);
+  assert.match(f.sent[0],/SIMULAÇÃO NAVE.*IA/);
+  assert.match(f.sent[0],/E pra onde vamos/);
+  assert.equal(f.requests.length,1);
 });
 test("end-to-end roleplay: model interprets the minimized limited-vocabulary utterance and responds each stage",async()=>{
   const f=fixture();
@@ -122,4 +123,42 @@ test("cap stops paid calls; model cannot inject a fare/status or steer state",as
   assert.equal(f.sent.length,13);
   assert.match(f.sent.at(-1),/Simulação concluída/);
   assert.ok(f.sent.every(s=>!s.includes("pague")));
+});
+
+test("natural destination-first Max request offers the written destination, then asks and confirms pickup",async()=>{
+  const f=fixture();
+  assert.equal(await f.run("Quero ir pra o Max atacadista"),true);
+  assert.match(f.sent[0],/SIMULAÇÃO NAVE.*IA/);
+  assert.match(f.sent[0],/Destino: Max Atacadista, Avenida Ministro Cirne Lima, 4022, Jardim Tocantins, Toledo/);
+  assert.match(f.sent[0],/SIM ou CORRIGIR/);
+  assert.equal(f.requests[0].sentence,"quero ir pra o P3");
+  for(const line of ["sim","Me pega na Rodoviária","sim","Pode chamar o motorista","O motorista chegou","Pode iniciar a corrida","Finalizar"])assert.equal(await f.run(line),true,line);
+  assert.match(f.sent[1],/De onde vamos sair/);
+  assert.match(f.sent[2],/Embarque: Rodoviária/);
+  assert.match(f.sent[3],/Preço fictício.*14,00/);
+  assert.match(f.sent.at(-1),/nenhum motorista foi acionado e nada foi cobrado/);
+  assert.equal(f.requests.length,8);
+});
+test("other city or private data at opening stays local; ordinary text after an inactive expiry remains normal",async()=>{
+  const f=fixture();
+  await f.run("Max Atacadista Cascavel");
+  assert.doesNotMatch(f.sent[0],/4022/);
+  assert.equal(f.requests.length,0);
+  await f.run("quero cancelar a corrida");
+  assert.match(f.sent.at(-1),/Teste encerrado/);
+  assert.equal(f.requests.length,0);
+  const expired=fixture();
+  expired.advance(delta);
+  assert.equal(await expired.run("Quero ir pra o Max atacadista"),false);
+  assert.equal(expired.requests.length,0);
+});
+test("COTAR can begin like a greeting but is not required; expired active session remains dry",async()=>{
+  const f=fixture();
+  assert.equal(await f.run("COTAR"),true);
+  assert.match(f.sent[0],/E pra onde vamos/);
+  f.advance(delta);
+  await f.run("Max Atacadista");
+  assert.match(f.sent.at(-1),/sessão de teste já terminou/);
+  assert.equal(f.requests.length,1);
+  assert.equal(await f.run("COTAR"),false);
 });

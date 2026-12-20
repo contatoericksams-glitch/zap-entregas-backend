@@ -146,7 +146,7 @@ test("official signed webhook routes one full AI test without any database write
       if(url==="https://api.openai.com/v1/responses"){
         const request=JSON.parse(body.input[1].content);
         modelCalls.push(request);
-        assert.doesNotMatch(request.sentence,/10000000003|Rodoviária|Poupatempo|2451|2526/i);
+        assert.doesNotMatch(request.sentence,/10000000003|Rodoviária|Poupatempo|Max|Cirne|4022|2451|2526/i);
         const intent=Object.keys(request.responseOptions).at(-1);
         return {ok:true,json:async()=>({status:"completed",output:[{type:"message",role:"assistant",content:[{type:"output_text",text:JSON.stringify({intent,response:request.responseOptions[intent][0]})}]}]})};
 
@@ -168,19 +168,20 @@ test("official signed webhook routes one full AI test without any database write
   assert.equal(await run("TESTE IA",{phone:"10000000005"}),200);
   assert.equal(outgoing.length,0);
   assert.equal(modelCalls.length,0);
-  assert.equal(await run("TESTE IA",{id:"synthetic-start"}),200);
-  assert.equal(await run("TESTE IA",{id:"synthetic-start"}),200);
-  for(const msg of ["Rodoviária","sim","Poupatempo","sim","chamar motorista","chegou","iniciar corrida","finalizar"]) assert.equal(await run(msg),200,msg);
+  assert.equal(await run("Quero ir pra o Max atacadista",{id:"synthetic-start"}),200);
+  assert.equal(await run("Quero ir pra o Max atacadista",{id:"synthetic-start"}),200);
+  for(const msg of ["sim","Rodoviária","sim","chamar motorista","chegou","iniciar corrida","finalizar"]) assert.equal(await run(msg),200,msg);
   assert.equal(normalDriver,0);
   assert.equal(normalPassenger,0);
-  assert.equal(modelCalls.length,9);
-  assert.equal(outgoing.length,9);
+  assert.equal(modelCalls.length,8);
+  assert.equal(outgoing.length,8);
+  assert.match(outgoing[0].text.body,/Avenida Ministro Cirne Lima, 4022, Jardim Tocantins, Toledo/);
   assert.ok(outgoing.every(msg=>msg.to===sender&&msg.text.body.startsWith("*SIMULAÇÃO NAVE* · IA")));
   assert.match(outgoing.at(-1).text.body,/nada foi cobrado/);
   assert.equal(db.tables.size,1);
-  await run("TESTE IA",{from:"10000000009"});
+  await run("Quero ir pra o Max atacadista",{from:"10000000009"});
   assert.equal(outgoing.at(-1).text.body,"regular");
   assert.equal(normalDriver,1);
   assert.equal(normalPassenger,1);
-  assert.equal(modelCalls.length,9);
+  assert.equal(modelCalls.length,8);
 });
