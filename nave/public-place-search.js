@@ -4,12 +4,15 @@ const endpoint="https://places.googleapis.com/v1/places:searchText";
 const fold=s=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim().replace(/\s+/g," ");
 const categories=/^(igreja|paroquia|catedral|capela|santuario|churrascaria|restaurante|pizzaria|lanchonete|padaria|mercado|supermercado|atacadao|atacadista|farmacia|hospital|upa|posto|colegio|escola|creche|universidade|faculdade|shopping|hotel|pousada|academia|parque|praca|teatro|terminal|rodoviaria|clube|clinica|laboratorio|empresa|loja) /;
 const cityNames={"toledo":"Toledo","ouro verde do oeste":"Ouro Verde do Oeste","novo sobradinho":"Novo Sobradinho"};
+// Do not silently substitute Toledo when an adjacent/out-of-area city was named.
+const outsideArea=/\s+(?:cascavel|marechal candido rondon|assis chateaubriand|foz do iguacu|medianeira|santa tereza do oeste|sao pedro do iguacu|sao jose das palmeiras|santa helena|nova santa rosa|maripa|palotina|tupassi|corbelia|cafelandia|braganey|guaraniacu|lindoeste|catanduvas|curitiba|londrina|maringa)(?:\s+pr)?$/;
 const ordinary=new Set("a as o os de do da das dos e em no na pra pro minha meu sua seu aqui la perto algum alguma esse essa um uma uma loja centro bairro qual onde fica diga pode igreja farmacia hospital mercado escola colegio".split(" "));
 
 function publicQuery(hint){
   if(typeof hint!=="string"||hint.length>85||!
     /^[\p{L}\d\s.'-]+$/u.test(hint))return null;
   let name=fold(hint).replace(/[.']+$/g,"");
+  if(outsideArea.test(name))return null;
   const area=name.match(/\s+(ouro verde(?: do oeste)?|novo sobradinho|toledo)(?:\s+pr)?$/);
   if(area)name=name.slice(0,area.index).trim();
   const city=area?.[1].startsWith("ouro verde")?"Ouro Verde do Oeste":cityNames[area?.[1]]??"Toledo";
@@ -41,16 +44,13 @@ function parsePlaces(payload,query){
     if(!isCovered||!/(?:\bparana\b|\bpr\b)/.test(formatted)||place.businessStatus==="CLOSED_PERMANENTLY"||
        !name||name.length>90||!address||address.length>165)continue;
     const candidateName=fold(name).split(/[^a-z0-9]+/);
-    if(!wordz.some(w=>candidateName.includes(w)))continue;
+    if(!wordz.length||!wordz.every(w=>candidateName.includes(w)))continue;
     const source=googleLink(place);
     if(!source)continue;
-    const exact=wordz.every(w=>candidateName.includes(w));
-    found.push({name,address,label:name+" · "+address,source,exact});
+    found.push({name,address,label:name+" · "+address,source});
   }
   const dedup=[...new Map(found.map(p=>[fold(p.name)+"|"+fold(p.address),p])).values()];
-  const exact=dedup.filter(p=>p.exact);
-  const best=exact.length?exact:dedup;
-  return best.length===1?best[0]:best.length?{options:best.slice(0,2)}:null;
+  return dedup.length===1?dedup[0]:dedup.length?{options:dedup.slice(0,2)}:null;
 }
 function publicPlaceSearch({key,fetcher=globalThis.fetch,logger=console,now=Date.now,limit=2,timeoutMs=5000}){
   let used=0;
