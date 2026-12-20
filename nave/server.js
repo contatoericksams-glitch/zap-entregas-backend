@@ -3,7 +3,7 @@
 const express = require("express");
 const crypto = require("node:crypto");
 const { createClient } = require("@supabase/supabase-js");
-const { createPassengerFlow } = require("./flow");
+const { createPassengerFlow,probePublicRoute } = require("./flow");
 const { createDriverPilot } = require("./driver_pilot");
 
 const path = require("node:path");
@@ -39,11 +39,12 @@ let quoteSchemaReady = process.env.NAVE_LIVE_QUOTE !== "true";
 const canReceive = () => clientReady() && quoteSchemaReady;
 
 app.get("/", (_req, res) => res.status(200).type("text/plain").send("NAVE | Canal WhatsApp em preparacao. Nenhuma corrida comercial habilitada."));
+let publicRouteProbe="pending";
 app.get("/healthz", (_req, res) => res.status(200).json({
   service: "nave-whatsapp",
   running: true,
   integrationReady: canReceive(),
-  quoteMode: "primeira-classe-confirmed-pins", addressSuggestions:"local-2026-12", addressPinFallback:true, cnefeAddressIndex:true, destinationInput:"address-or-place", routingRetry:true,
+  quoteMode: "primeira-classe-confirmed-pins", addressSuggestions:"local-2026-12", addressPinFallback:true, cnefeAddressIndex:true, destinationInput:"address-or-place", routingRetry:true, publicRouteProbe,
   commercialRidesEnabled: false,
 }));
 
@@ -187,7 +188,12 @@ async function boot() {
     if (check.error) throw Error("quote_schema_not_ready");
     quoteSchemaReady = true;
   }
-  app.listen(config.port, "0.0.0.0", () => console.log("NAVE WhatsApp server ready"));
+  app.listen(config.port, "0.0.0.0", () => {
+    console.log("NAVE WhatsApp server ready");
+    if(typeof probePublicRoute==="function") {
+      void probePublicRoute().then(status=>{publicRouteProbe=status;});
+    }
+  });
 }
 boot().catch(() => {
   console.error("NAVE quote deployment prerequisites failed");

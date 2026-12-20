@@ -47,7 +47,12 @@ function buildCatalog(source, registry={}) {
     let [name,street,num,sub,city,lat,lng,specific]=row;
     // City confirms the address of the terminal; OSM supplies its mapped location, not an entrance.
     const terminal=norm(name)==="rodoviaria de toledo" && city==="Toledo" && num==="2526";
-    if(terminal){street="Rua Barão do Rio Branco";sub="Centro";}
+    if(terminal){
+      street="Rua Barão do Rio Branco";sub="Centro";
+      // Point along the public frontage, projected onto the mapped street,
+      // intentionally not the terminal polygon or its private service lanes.
+      [lat,lng]=[-24.721257,-53.738457];
+    }
     return {
     name,city,lat,lng,street,num,sub,specific:!!specific||!!(street&&/^\d{1,6}[A-Z]?$/.test(num)),
     entranceUnverified:!specific, key:norm(name),alias:terminal?"terminal rodoviario alcido leonardi":/^unidade de pronto atendimento/.test(norm(name))?"upa":"",label:name+" · "+format(street,num,sub,city),terminal};
@@ -78,7 +83,7 @@ function buildCatalog(source, registry={}) {
     }
     const verifiedTerminal=places.find(p=>p.terminal&&here(p.city,area)&&(!type||type==="rua")&&
       [streetKey(p.street)+" "+p.num,streetKey(p.street)+" "+p.num+" centro"].includes(key));
-    if(verifiedTerminal) return {kind:"point",point:{...verifiedTerminal,label:verifiedTerminal.label+" (entrada não verificada)"}};
+    if(verifiedTerminal) return {kind:"point",point:{...verifiedTerminal,label:verifiedTerminal.label+" (chegada pela via pública; entrada não verificada)"}};
     const exactStreet=streets.some(s=>s.key===key&&acceptable(s));
     const numberAt=exactStreet?-1:chunks.findIndex((part,index)=>index>0&&/^\d{1,6}[a-z]?$/.test(part)&&streets.some(s=>s.key===chunks.slice(0,index).join(" ")&&acceptable(s)));
     if (numberAt>0) return {kind:"number_unmapped"};
@@ -109,6 +114,7 @@ function buildCatalog(source, registry={}) {
   function placePoint(id) {
     const p=places[id];
     if(!p || !p.specific) return p;
+    if(p.terminal) return {...p,label:p.label+" (chegada pela via pública; entrada não verificada)"};
     const c=officialMatch(streetKey(p.street)+" "+p.num+(p.sub?" "+norm(p.sub):""),norm(p.city).split(",")[0],streetType(p.street));
     if(c?.kind==="point"&&distance(p,c.point)<70) return {...p,lat:c.point.lat,lng:c.point.lng,label:p.label+" (entrada não verificada)"};
     return p.entranceUnverified?{...p,label:p.label+" (entrada não verificada)"}:p;

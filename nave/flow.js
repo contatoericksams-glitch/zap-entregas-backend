@@ -288,6 +288,18 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
     return task;
   };
 }
-module.exports = { createPassengerFlow };
+async function probePublicRoute() {
+  if (!privateRoute) return "disabled";
+  try {
+    const from={lat:-24.734245,lng:-53.750312};
+    const terminal=catalog.search("Rodoviária de Toledo").point;
+    if(!terminal)return "missing_public_point";
+    const route=await privateRoute(from,terminal);
+    return route.distance>=100&&route.duration>=15?"ready":"invalid_result";
+  } catch(error) {
+    return Number.isInteger(error?.routingStatus)?"upstream_"+error.routingStatus:retryableRoutingError(error)?"temporary":"unavailable";
+  }
+}
+module.exports = { createPassengerFlow, probePublicRoute };
 
 

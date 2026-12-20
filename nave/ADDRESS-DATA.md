@@ -37,3 +37,8 @@ A coordinate at a mapped establishment is not a claim of an exact entrance.
 Terminal Rodoviário Alcido Leonardi, address-only enrichment:
 https://pmt.toledo.pr.gov.br/servicos/turismo/cooarte-cooperativa-de-artesaos-de-toledo
 The coordinates remain OpenStreetMap's mapped terminal, not a verified entrance.
+
+For the terminal quotation point, the OSM public carriageway on Rua Barão
+do Rio Branco is used instead of the center of the terminal or private
+bus lanes. It is a road-routing reference, not a verified door, legal
+stopping point or designated boarding area.
