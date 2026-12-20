@@ -44,7 +44,7 @@ async function pointFor(message, lookup = lookupAddress) {
   if (label.length < 5) return null;
   return lookup ? lookup(label) : null;
 }
-const privateRoute = createRouteClient(process.env.NAVE_PRIVATE_OSRM_URL, getJson);
+const privateRoute = createRouteClient(process.env.NAVE_PRIVATE_OSRM_URL, getJson, process.env.NAVE_ROUTING_TOKEN);
 function createPassengerFlow(supabase, {resolve=(message)=>pointFor(message), routeFor=privateRoute}={}) {
   async function updateState(contactId, step, requestId) {
     errorCheck(await supabase.from("nave_wa_conversation_states").upsert({
