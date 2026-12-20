@@ -20,3 +20,16 @@ house number. Unlabelled places and buildings with no clear pickup entrance
 require a user-sent pin. Novo Sobradinho nearby street suggestions are labelled
 with the district together with municipality Toledo; no district boundaries
 are inferred for routing or service eligibility.
+
+## IBGE CNEFE supplemental database
+Official source:
+https://www.ibge.gov.br/estatisticas/sociais/habitacao/38734-cadastro-nacional-de-enderecos-para-fins-estatisticos.html
+Municipal Censo 2022 CSV files:
+https://ftp.ibge.gov.br/Cadastro_Nacional_de_Enderecos_para_Fins_Estatisticos/Censo_Demografico_2022/Arquivos_CNEFE/CSV/Municipio/41_PR/
+
+Run `python3 build-cnefe.py 4127700_TOLEDO.zip 4117453_OURO_VERDE_DO_OESTE.zip`.
+Only original address-level coordinates are used (NV_GEO_COORD=1) for
+the urban Toledo district, Novo Sobradinho and Ouro Verde do Oeste.
+No person names, apartment complements, IDs or registry attributes are served.
+Conflicting geocodes are retained as ambiguity markers, not averaged.
+A coordinate at a mapped establishment is not a claim of an exact entrance.

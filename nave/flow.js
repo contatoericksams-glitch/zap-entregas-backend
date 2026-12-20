@@ -144,7 +144,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
         const revision=createHash("sha256").update(JSON.stringify([req.id,phase,req.updated_at])).digest("hex").slice(0,14);
         let point;
         if(selection) {
-          point=selection[1].toLowerCase()===revision ? catalog.places[Number(selection[2])] : null;
+          point=selection[1].toLowerCase()===revision ? catalog.placePoint(Number(selection[2])) : null;
           if(!point) return "Essa opção não vale mais. Digite o endereço de novo ou mande um pino.";
           if(!point.specific) return "Encontrei *"+point.label+"*, mas não tenho a entrada exata no mapa. Envie o pino do ponto certo pelo WhatsApp. Nenhuma tarifa foi calculada.";
         } else if (message.type === "interactive" || /^(sim|nao|confirmar|corrigir)$/.test(cmd)) {
@@ -177,6 +177,8 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
             return "Encontrei estas ruas. Envie o nome, o número e a cidade da opção certa:\n"+
               result.options.map(s=>"• "+s.name+", "+s.city).join("\n")+
               "\nSe não estiver na lista, envie o pino pelo WhatsApp."+mapCredit;
+          } else if(result.kind==="ambiguous_number") {
+            return "Encontrei mais de um ponto para esse número. Envie *rua, número, bairro e cidade* pra eu separar as opções. Se você não estiver lá, também pode mandar o nome do estabelecimento. Não vou chutar a localização.";
           } else if(result.kind==="number_unmapped") {
             return rememberAndAskForPin(text);
           }

@@ -88,8 +88,14 @@ test("webhook: sends two pin cards, deduplicates delivery and quotes only confir
   assert.match(options.interactive.body.text,/Primato/);
   assert.ok(options.interactive.action.buttons.length<=3);
   const chosen=await run(button(options.interactive.action.buttons[0].reply.id));
-  assert.match(chosen.text.body,/envie o pino/i);
+  if(chosen.type==="interactive") { assert.match(chosen.interactive.body.text,/Confirme o destino/); await run(button(chosen.interactive.action.buttons[1].reply.id)); }
+  else assert.match(chosen.text.body,/envie o pino/i);
   assert.equal(routes.length,0);
+  const remote=await run(txt("Morbeh supermercado"));
+  assert.match(remote.interactive.body.text,/Rua dos Pioneiros/);
+  assert.match(remote.interactive.body.text,/entrada não verificada/);
+  assert.equal(routes.length,0);
+  await run(button(remote.interactive.action.buttons[1].reply.id));
   // With no verified catalog pin, a named place cannot lead directly to a fare.
   const unverified=await run(txt("UPA Toledo"));
   assert.match(unverified.text.body,/envie o pino.*Nenhuma tarifa foi calculada/is);

@@ -47,7 +47,7 @@ function confirmationCard(req,phase,point) {
  const unidentified=point.label==="Localização enviada pelo WhatsApp";
  const supplied=point.label.startsWith("Endereço informado por você: ");
  return {kind:"pilot_point_confirmation",location:(unidentified||supplied)?{latitude:point.lat,longitude:point.lng,name:("NAVE · "+label),address:point.label.slice(0,180)}:null,
-  text:"📍 Confirme o "+label+":\n"+(unidentified?"Pino enviado por você. Não consegui identificar o endereço escrito desse ponto. Confira o pino para confirmar. Para acrescentar o endereço, envie *ENDEREÇO: rua, número e bairro* antes de confirmar.":point.label+(supplied?"\nConfira se esse endereço corresponde ao pino que você enviou.":""))+"\n\nSe precisar responder por texto: *CONFIRMAR "+code+"* ou *CORRIGIR "+code+"*.",
+  text:"📍 Confirme o "+label+":\n"+(unidentified?"Pino enviado por você. Não consegui identificar o endereço escrito desse ponto. Confira o pino para confirmar. Para acrescentar o endereço, envie *ENDEREÇO: rua, número e bairro* antes de confirmar.":point.label+(point.source==="IBGE"?"\nFonte do endereço: IBGE (CNEFE/Censo 2022).":"")+(supplied?"\nConfira se esse endereço corresponde ao pino que você enviou.":""))+"\n\nSe precisar responder por texto: *CONFIRMAR "+code+"* ou *CORRIGIR "+code+"*.",
   buttons:[{id:"nave_point_yes_"+id,title:"Confirmar"},{id:"nave_point_no_"+id,title:"Corrigir"}]};
 }
 function pointCommand(message,req,phase,point) {

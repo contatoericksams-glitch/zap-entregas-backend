@@ -1,7 +1,9 @@
 "use strict";
 const data=require("./address-index.json");
+const official=require("./cnefe-address");
 const norm=value=>String(value||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
 const streetKey=value=>norm(value).replace(/^(rua|r|avenida|av|travessa|tv|estrada|rodovia|alameda) /,"");
+const neighborhood=value=>norm(value).replace(/^(bairro|jardim|jd|vila|vl) /,"");
 const streetType=value=>({r:"rua",av:"avenida",tv:"travessa"}[norm(value).split(" ")[0]]||norm(value).split(" ")[0]);
 const streetTypes=new Set(["rua","avenida","travessa","estrada","rodovia","alameda"]);
 function criteria(input) {
@@ -14,11 +16,36 @@ const here=(city,a)=>!a||(" "+norm(city)+" ").includes(" "+a+" ");
 const format=(street,num,sub,city)=>[street,num,sub,city].filter(Boolean).join(", ");
 const distance=(a,b)=>Math.hypot((a.lat-b.lat)*111000,(a.lng-b.lng)*101000);
 const byNear=(items,p)=>items.map(item=>({item,d:distance(item,p)})).sort((a,b)=>a.d-b.d);
-function buildCatalog(source) {
-  const streets=source.streets.map(([name,city])=>({name,city,key:streetKey(name),type:streetType(name)}));
+function buildCatalog(source, registry={}) {
+  const spelling=new Map(source.streets.map(([name])=>[norm(name),name]));
+  const byStreet=new Map();
+  for(const [street,rows] of Object.entries(registry)) {
+    const key=streetKey(street);
+    if(!byStreet.has(key)) byStreet.set(key,[]);
+    byStreet.get(key).push({street:spelling.get(norm(street))||street,type:streetType(street),rows});
+  }
+  function officialMatch(key,area,type) {
+    const found=[];
+    for(const m of key.matchAll(/ (\d{1,6})\b/g)) {
+      const before=key.slice(0,m.index), after=key.slice(m.index+m[0].length).trim();
+      for(const {street,type:kind,rows} of byStreet.get(before)||[]) {
+        if(type && type!==kind) continue;
+        for(const [num,sub,city,lat,lng] of rows) {
+          if(num!==m[1] || !here(city,area) || (after && neighborhood(sub)!==neighborhood(after))) continue;
+          found.push({street,type:kind,num,sub,city,lat,lng,label:format(street,num,sub,city),source:"IBGE"});
+        }
+      }
+    }
+    if(!found.length) return null;
+    const first=found[0];
+    return (found.every(p=>p.lat!==null&&p.lng!==null&&p.type===first.type&&p.city===first.city&&p.num===first.num&&distance(p,first)<22))
+      ? {kind:"point",point:first} : {kind:"ambiguous_number"};
+  }
+  const streets=[...new Map([...Object.entries(registry).flatMap(([name,rows])=>[...new Set(rows.map(a=>a[2]))].map(city=>[name,city])),...source.streets].map(x=>[norm(x[0])+"@"+x[1],x])).values()].map(([name,city])=>({name,city,key:streetKey(name),type:streetType(name)}));
   const houses=source.addresses.map(([street,num,sub,city,lat,lng,node])=>({street,num,sub,city,lat,lng,node,key:streetKey(street),type:streetType(street),label:format(street,num,sub,city)}));
   const places=source.places.map(([name,street,num,sub,city,lat,lng,specific])=>({
-    name,city,lat,lng,specific,key:norm(name),alias:/^unidade de pronto atendimento/.test(norm(name))?"upa":"",label:name+" · "+format(street,num,sub,city)
+    name,city,lat,lng,street,num,sub,specific:!!specific||!!(street&&/^\d{1,6}[A-Z]?$/.test(num)),
+    entranceUnverified:!specific, key:norm(name),alias:/^unidade de pronto atendimento/.test(norm(name))?"upa":"",label:name+" · "+format(street,num,sub,city)
   }));
   function rank(target,query) {
     if(target===query) return 0;
@@ -31,10 +58,12 @@ function buildCatalog(source) {
     const acceptable=row=>here(row.city,area)&&(!type || row.type===type);
     if(key.length<3||key.length>160) return {kind:"missing"};
     const chunks=key.split(" ");
+    const officialResult=officialMatch(key,area,type);
+    if(officialResult) return officialResult;
     const matches=houses.filter(h=>{
       if (!acceptable(h)||!key.startsWith(h.key+" ")) return false;
       const tail=key.slice(h.key.length+1);
-      return tail===norm(h.num)||(h.sub&&tail===norm(h.num)+" "+norm(h.sub));
+      return tail===norm(h.num)||(h.sub&&tail.startsWith(norm(h.num)+" ")&&neighborhood(tail.slice(norm(h.num).length+1))===neighborhood(h.sub));
     });
     if(matches.length) {
       const best=matches.sort((a,b)=>b.node-a.node)[0];
@@ -54,7 +83,7 @@ function buildCatalog(source) {
     }
     const uniquePlaces=[...grouped.values()].slice(0,3);
     if(uniquePlaces.length&&!exactStreet&&!type) {
-      if(uniquePlaces.length===1&&uniquePlaces[0].score===0&&uniquePlaces[0].p.specific) return {kind:"point",point:uniquePlaces[0].p};
+      if(uniquePlaces.length===1&&uniquePlaces[0].score===0&&uniquePlaces[0].p.specific) return {kind:"point",point:placePoint(uniquePlaces[0].id)};
       return {kind:"places",options:uniquePlaces};
     }
     function oneEdit(a,b) {
@@ -69,12 +98,19 @@ function buildCatalog(source) {
       .slice(0,3);
     return candidates.length?{kind:"streets",options:candidates}:{kind:"missing"};
   }
+  function placePoint(id) {
+    const p=places[id];
+    if(!p || !p.specific) return p;
+    const c=officialMatch(streetKey(p.street)+" "+p.num+(p.sub?" "+norm(p.sub):""),norm(p.city).split(",")[0],streetType(p.street));
+    if(c?.kind==="point"&&distance(p,c.point)<70) return {...p,lat:c.point.lat,lng:c.point.lng,label:p.label+" (endereço no mapa)"};
+    return p.entranceUnverified?{...p,label:p.label+" (entrada não verificada)"}:p;
+  }
   function describePin(point) {
     const close=byNear(houses.filter(h=>h.node),point);
     const top=close[0];
     if(top?.d<=12 && close.filter(a=>a.d<=30).every(a=>a.item.label===top.item.label)) return top.item.label;
     return null;
   }
-  return {search,describePin,places};
+  return {search,describePin,places,placePoint};
 }
-module.exports={buildCatalog,catalog:buildCatalog(data)};
+module.exports={buildCatalog,catalog:buildCatalog(data,official)};

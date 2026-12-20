@@ -22,3 +22,10 @@ test("preserves a pinpoint, using nearby written address only without competing 
  assert.equal(c.describePin({lat:-24.72,lng:-53.731}),null);
  assert.equal(buildCatalog({...source,addresses:[...source.addresses,["Rua das Acácias","46","","Toledo",-24.72,-53.7301,1]]}).describePin({lat:-24.72,lng:-53.73}),null);
 });
+test("CNEFE original numbered point resolves without GPS; ambiguous or null groups do not",()=>{
+ const c=buildCatalog(source,{"Rua das Acacias":[["700","Bairro Fictício","Toledo",-24.72,-53.73],["701","Bairro Fictício","Toledo",null,null],["710","Bairro Fictício","Toledo",-24.72,-53.73],["710","Centro","Toledo",-24.74,-53.75]]});
+ assert.equal(c.search("Rua das Acácias 700 Toledo").point.source,"IBGE");
+ assert.equal(c.search("Rua das Acácias 701 Toledo").kind,"ambiguous_number");
+ assert.equal(c.search("Rua das Acácias 710 Toledo").kind,"ambiguous_number");
+ assert.equal(c.search("Rua das Acácias 710 Centro Toledo").kind,"point");
+});
