@@ -20,14 +20,13 @@ const config = {
   supabaseUrl: process.env.SUPABASE_URL || "",
   supabaseServiceRole: process.env.SUPABASE_SERVICE_ROLE_KEY || "",
 };
-
 const supabase = config.supabaseUrl && config.supabaseServiceRole
   ? createClient(config.supabaseUrl, config.supabaseServiceRole, {
     auth: { persistSession: false, autoRefreshToken: false },
   })
   : null;
 const driverPilot = supabase ? createDriverPilot(supabase, sendWhatsAppMessage) : null;
-const handlePassengerMessage = supabase ? createPassengerFlow(supabase, driverPilot.onQuote) : null;
+const handlePassengerMessage = supabase ? createPassengerFlow(supabase) : null;
 
 app.use(express.json({
   limit: "128kb",
@@ -45,7 +44,7 @@ app.get("/healthz", (_req, res) => res.status(200).json({
 }));
 
 app.get("/webhook", (req, res) => {
-  if (!config.verifyToken) return res.sendStatus(503);
+  if (!canReceive()) return res.sendStatus(503);
   const mode = req.query["hub.mode"];
   const token = req.query["hub.verify_token"];
   const challenge = req.query["hub.challenge"];
@@ -69,7 +68,7 @@ function userPhone(from) {
 }
 
 async function sendWhatsAppMessage(to, message) {
-  const menu = message && typeof message === "object" && (message.kind === "pilot_availability_menu" || message.kind === "pilot_offer_card");
+  const menu = message && typeof message === "object" && (message.kind === "pilot_availability_menu" || message.kind === "pilot_offer_card" || message.kind === "pilot_point_confirmation");
   const base = { messaging_product: "whatsapp", recipient_type: "individual", to };
   const textPayload = { ...base, type: "text", text: {
     body: menu ? message.text : String(message || ""),
@@ -93,6 +92,14 @@ async function sendWhatsAppMessage(to, message) {
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(10000),
     });
+  }
+  if (message?.kind === "pilot_point_confirmation") {
+    const pin = await send({ ...base, type:"location", location:message.location }).catch(() => null);
+    if (!pin?.ok) {
+      const link="https://www.openstreetmap.org/?mlat="+message.location.latitude+"&mlon="+message.location.longitude+"#map=17/"+message.location.latitude+"/"+message.location.longitude;
+      textPayload.text.body += "\n\nVer o pino: "+link;
+      buttonPayload.interactive.body.text = textPayload.text.body;
+    }
   }
   const response = await send(buttonPayload || textPayload);
   if (response.ok) return;
@@ -141,12 +148,12 @@ async function processWebhook(payload) {
           const pilotReply = message.type === "text" || message.type === "interactive"
             ? await driverPilot.handleDriverMessage(from, contactId, message)
             : null;
-          const reply = pilotReply || (message.type === "interactive"
+          const reply = pilotReply || (message.type === "interactive" && !/^nave_point_(yes|no)_[a-f0-9]{24}$/.test(message.interactive?.button_reply?.id||"")
             ? "NAVE ⚡ Opção não reconhecida. Envie *STATUS PILOTO* para o menu de disponibilidade."
             : await handlePassengerMessage(contactId, message));
           await sendWhatsAppMessage(message.from, reply);
         } else {
-          await sendWhatsAppMessage(message.from, "NAVE ⚡ Envie uma mensagem de texto ou a localização do WhatsApp. Digite 1 para simular uma corrida.");
+          await sendWhatsAppMessage(message.from, "NAVE ⚡ Envie uma mensagem de texto ou a localização do WhatsApp. Digite COTAR para ver uma estimativa.");
         }
         await supabase.from("nave_wa_message_events")
           .update({ processed_at: new Date().toISOString(), delivery_status: "processed" })
@@ -169,3 +176,4 @@ app.post("/webhook", async (req, res) => {
 });
 
 app.listen(config.port, "0.0.0.0", () => console.log("NAVE WhatsApp server ready"));
+

@@ -1,0 +1,60 @@
+"use strict";
+const {test}=require("node:test");
+const assert=require("node:assert/strict");
+const {createPassengerFlow}=require("./flow");
+const {createPrivateLookup}=require("./point-confirmation");
+const path=(lat,lng,name)=>({type:"location",location:{latitude:lat,longitude:lng,name}});
+const txt=body=>({type:"text",text:{body}});
+const btn=id=>({type:"interactive",interactive:{button_reply:{id}}});
+const pick=path(-24.724,-53.742,"Embarque público DEMO");
+const dest=path(-24.732,-53.752,"Destino público DEMO");
+function fakeDb() {
+ const tables={nave_wa_conversation_states:[],nave_wa_ride_requests:[],nave_ride_categories:[
+ ...["eco","confort","executive","navegator"].map((code,i)=>({code,title:code,booking_enabled:false,electric_only:true,visible_in_preview:true,display_order:i}))
+ ]};let seq=0;
+ return {tables,from(name){
+  const pool=tables[name]||[];let preds=[],op="select",val={},single=false;
+  const qry={select(){return this},upsert(v){op="upsert";val=v;return this},insert(v){op="insert";val=v;return this},update(v){op="update";val=v;return this},eq(k,v){preds.push(x=>x[k]===v);return this},order(){return this},single(){single=true;return this},maybeSingle(){single=true;return this},
+   then(ok,fail){return Promise.resolve().then(()=>{
+    let data=pool.filter(x=>preds.every(f=>f(x)));
+    if(op==="insert"){const row={id:"ride-"+ ++seq,updated_at:new Date().toISOString(),...val};pool.push(row);data=[row];}
+    if(op==="upsert"){const row=pool.find(x=>x.contact_id===val.contact_id);if(row)Object.assign(row,val);else pool.push({...val});data=[val];}
+    if(op==="update")data.forEach(x=>Object.assign(x,val));
+    return {data:single?(data[0]?{...data[0]}:null):data.map(x=>({...x})),error:null};
+   }).then(ok,fail)}
+  };return qry;
+ }};
+}
+test("keeps both confirmations mandatory; rejects a stale button; blocks 45.1 km; quotes a valid route",async()=>{
+ const db=fakeDb();let meter=45100,calls=0;const h=createPassengerFlow(db,{routeFor:async()=>{calls++;return {distance:meter,duration:700}}});
+ const send=m=>h("test-contact",m);
+ await send(txt("1"));
+ assert.match(await send(txt("Av. Maripá 2334")),/Qual é a cidade/);
+ const first=await send(pick);
+ assert.equal(first.location.latitude,-24.724);assert.match(first.text,/embarque/);
+ assert.equal(calls,0);
+ const changed=await send(path(-24.721,-53.74,"Embarque corrigido"));
+ assert.notEqual(first.buttons[0].id,changed.buttons[0].id);
+ assert.match(await send(btn(first.buttons[0].id)),/mais recente/);
+ assert.match(await send(btn(changed.buttons[0].id)),/Embarque confirmado/);
+ const candidate=await send(dest);assert.match(candidate.text,/destino/);assert.equal(calls,0);
+ assert.match(await send(btn(candidate.buttons[0].id)),/45,1 km.*Não vou calcular tarifa/s);
+ assert.equal(db.tables.nave_wa_ride_requests[0].route_distance_m,null);
+ assert.match(await send(btn(candidate.buttons[1].id)),/novo pino/);
+ assert.match(await send(btn(candidate.buttons[0].id)),/mais recente/);
+ const replacement=await send(path(-24.733,-53.75,"Destino corrigido"));
+ meter=2200;
+ assert.match(await send(btn(replacement.buttons[0].id)),/5 Star \| Primeira Classe/);
+ assert.equal(calls,2);
+ assert.equal(db.tables.nave_wa_ride_requests[0].route_distance_m,2200);
+ assert.equal(db.tables.nave_wa_ride_requests[0].status,"draft");
+});
+test("typed lookup needs a city and exactly matching street and number",async()=>{
+ let calls=0;
+ const entry=(city,number,lat=-24.72)=>({lat,lon:-53.74,display_name:"Nome de teste",address:{city,road:"Avenida Maripá",house_number:number}});
+ const lookup=createPrivateLookup({baseUrl:"https://geo.example/search",insideTestArea:()=>true,getJson:async()=>{calls++;return [entry("Cascavel","2334"),entry("Toledo","100"),entry("Toledo","2334")]}});
+ assert.equal(await lookup("Av. Maripá 2334"),null);assert.equal(calls,0);
+ assert.equal((await lookup("Av. Maripá 2334, Toledo")).label,"Nome de teste");
+ const ambiguous=createPrivateLookup({baseUrl:"https://geo.example/search",insideTestArea:()=>true,getJson:async()=>[entry("Toledo","2334"),entry("Toledo","2334",-24.73)]});
+ assert.equal(await ambiguous("Av. Maripá 2334 Toledo"),null);
+});
