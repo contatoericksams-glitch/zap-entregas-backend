@@ -3,6 +3,8 @@ const {catalog}=require("./local-address");
 const fold=s=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
 const clean=s=>s.trim().replace(/^[\s,:;.!?]+|[\s,:;.!?]+$/g,"").replace(/^(?:a|o)\s+/i,"");
 const publicPoints=[
+ // https://acit.org.br/associados/churrascaria-4-irmaos/
+ [/^(?:churrascaria\s+)?(?:4|quatro)\s+irm[aã]os?$/iu,"Churrascaria 4 Irmãos, Rua Minas Gerais, 65, Jardim Porto Alegre, Toledo"],
  [/^(?:a )?(?:rodoviária|rodoviaria)(?: de toledo)?$/i,"Rodoviária de Toledo, Rua Barão do Rio Branco, 2526, Centro, Toledo"],
  [/^(?:o )?poupa\s?tempo(?: paraná)?$/i,"Poupatempo Paraná, Rua Barão do Rio Branco, 2451, Centro, Toledo"],
  [/^max(?: atacadista)?$/i,"Max Atacadista, Avenida Ministro Cirne Lima, 4022, Jardim Tocantins, Toledo"],
@@ -44,7 +46,7 @@ function point(input){
   }
   return {detail:"Não achei esse número com segurança. Me diz o bairro certo, sem precisar repetir a rua."};
 }
-const lead=/^(?:nave[,!\s]+)?(?:(?:quero|queria|preciso) ir\s+|(?:me leva|vou)\s+)?(?:pra|pro|para|até)\s+/iu;
+const lead=/^(?:nave[,!\s]+)?(?:(?:quero|queria|preciso) ir\s+|(?:me leva|vou)(?:\s+(?:l[aá]|ali))?\s+)?(?:pra|pro|para|até)\s+/iu;
 const origin=/^(?:(?:me pega|pode me pegar|estou|tô|to)\s+(?:na|no|em)|embarque\s*:|saindo\s+(?:da|do|de))\s*/iu;
 function summary(s){
   return "Embarque: "+s.pickup+"\nDestino: "+s.destination;
@@ -72,7 +74,7 @@ function write(s, updates, hello=""){
   if(issue)return hello+issue+(s.pickup?"\nEmbarque mantido: "+s.pickup:s.destination?"\nDestino mantido: "+s.destination:"");
   if(s.pickup)return hello+"Te pego em "+s.pickup+". Pra onde vamos?";
   if(s.destination)return hello+"Beleza, vamos pra "+s.destination+". Onde te pego?";
-  return hello+"Onde te pego e pra onde vamos? Pode mandar os dois juntos.";
+  return hello+(s.brandFlow?"Claro, vou achar uma Nave pra você. Em qual endereço você está?":"Onde te pego e pra onde vamos? Pode mandar os dois juntos.");
 }
 
 function contextual(s,raw){
@@ -101,7 +103,7 @@ function contextual(s,raw){
     if(/^(?:finalizar(?: corrida)?|cheguei no destino|pode encerrar)$/.test(t)){s.phase="ended";return "Chegamos! Simulação concluída, sem cobrança.";}
     return "A viagem simulada está em andamento.";
   }
-  if(!body||/^(?:tudo bem|tudo bom|como vai|teste ia|cotar|quero uma corrida)$/.test(t)){
+  if(!body||/^(?:tudo bem|tudo bom|como vai|teste ia|cotar|quero uma corrida|preciso de uma corrida)$/.test(t)){
     if(s.phase==="quote")return hi+"A corrida simulada ficou em *R$ 14,00*. Quer simular a chamada do motorista?";
     return write(s,{},hi);
   }
@@ -124,17 +126,21 @@ function contextual(s,raw){
   }
   if(/^(?:(?:na verdade)[,\s]+)?(?:troca(?:r)?|muda(?:r)?|corrige|corrigir)\b/.test(t))return hi+"Você quer mudar o embarque ou o destino?";
   const changed=body.match(/^na verdade[,:\s]+(.+)$/iu)?.[1]??body;
+  const leadText=changed.replace(/^(?:isso(?: mesmo)?|certinho|sim)[,;]\s*/iu,"");
   if(origin.test(changed)){s.phase="intake";return write(s,{pickup:changed.replace(origin,"")},hi);}
-  if(lead.test(changed)||/^destino\s*:/iu.test(changed)){s.phase="intake";return write(s,{destination:changed.replace(lead,"").replace(/^destino\s*:\s*/iu,"")},hi);}
+  if(lead.test(leadText)||/^destino\s*:/iu.test(leadText)){s.phase="intake";return write(s,{destination:leadText.replace(lead,"").replace(/^destino\s*:\s*/iu,"")},hi);}
   if(s.phase==="quote"){
-    if(/^(?:pode chamar(?: (?:um|o) motorista)?|cham(?:a|e|ar)(?: (?:um|o) motorista)?|sim(?: pode chamar)?|manda vir|quero(?: simular)?|vamos nessa)$/.test(t)&&!body.includes("?")){
-      s.phase="mock_arrival";return hi+"Rafael aceitou sua corrida e está a caminho. Ele é o motorista fictício da simulação.";
+    if(s.brandFlow&&/\b(?:cartao|dinheiro|credito|debito)\b/.test(t))return hi+"Por enquanto, a NAVE só aceita Pix. Quer seguir?";
+    if(/^(?:pode chamar(?: (?:um|o) motorista)?|cham(?:a|e|ar)(?: (?:um|o) motorista)?|sim(?: pode chamar)?|pode sim|manda vir|quero(?: simular)?|vamos nessa)$/.test(t)&&!body.includes("?") || s.brandFlow&&/^(?:pode ser no pix|pix|vou de pix)$/.test(t)&&!body.includes("?")){
+      s.phase="mock_arrival";
+      if(s.brandFlow)return hi+"🚘 *Rafael aceitou sua corrida!*\n*Motorista:* Rafael · ⭐ 4,9\n*Carro:* Chevrolet Onix prata\n*Placa:* DEMO-01\n\nEle tá a caminho. Te aviso quando chegar.";
+      return hi+"Rafael aceitou sua corrida e está a caminho. Ele é o motorista fictício da simulação.";
     }
-    return hi+"A corrida simulada ficou em *R$ 14,00*. Quer que eu simule a chamada do motorista?";
+    return hi+(s.brandFlow?"Fica *R$ 14,00*. Por enquanto, o pagamento é só via Pix. Posso chamar sua Nave?":"A corrida simulada ficou em *R$ 14,00*. Quer que eu simule a chamada do motorista?");
   }
   if(s.pickup&&s.destination){
-    if(/^(?:sim|isso(?: mesmo)?|confir(?:mo|mado)|(?:ta|esta) (?:certo|certinho)|pode(?: confirmar)?|certinho|perfeito|fechado)(?:[,\s]+(?:pode confirmar|isso mesmo|ta certo|certinho))?$/.test(t)&&!body.includes("?")){
-      s.phase="quote";return hi+"Fechado! A corrida simulada ficou em *R$ 14,00*. Quer que eu chame um motorista fictício?";
+    if(/^(?:sim|isso(?: mesmo)?|confir(?:mo|mado)|(?:ta|esta) (?:certo|certinho)|pode(?: confirmar)?|certinho|perfeito|exatamente|fechado)(?:[,\s]+(?:pode confirmar|isso mesmo|ta certo|certinho))?$/.test(t)&&!body.includes("?")){
+      s.phase="quote";if(s.brandFlow)return hi+"Fechado! Fica *R$ 14,00* na prévia. Por enquanto, o pagamento é só via Pix. Posso chamar sua Nave?";return hi+"Fechado! A corrida simulada ficou em *R$ 14,00*. Quer que eu chame um motorista fictício?";
     }
     return hi+summary(s)+"\n\nEstá certo ou quer corrigir o embarque ou o destino?";
   }
@@ -159,7 +165,7 @@ function contextual(s,raw){
       return hi+"Mantive o que você já mandou. Qual é o bairro certo ou o novo endereço?";
   }
   if(/^(?:quanto|qual|como|onde)\b/.test(t)||body.includes("?"))return write(s,{},hi);
-  if(/^\p{L}/u.test(body))return write(s,{[s.ask??"destination"]:body},hi);
+  if(/^\p{L}/u.test(body))return write(s,{[s.ask??(s.brandFlow?"pickup":"destination")]:body},hi);
   return write(s,{},hi);
 }
 function pickupPin(s,location){

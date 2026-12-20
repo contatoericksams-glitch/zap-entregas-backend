@@ -121,3 +121,30 @@ test("a WhatsApp location is pickup, preserves destination, and doesn't leak coo
  await say({id:"c",type:"text",text:{body:"Sim"}});
  assert.match(out.at(-1),/R\$ 14,00/);
 });
+test("approved preview: one opening question, typed destination, Pix only, separate mock key and timed arrival",async()=>{
+ const calls=[],timers=[];
+ const handle=createFullAiPilot({now:()=>started,schedule:f=>timers.push(f),env:{
+  NAVE_FULL_AI_TEST:"true",NAVE_AI_CONTEXTUAL_PREVIEW:"true",NAVE_AI_CONTEXTUAL_MODEL:"true",NAVE_AI_CONTEXTUAL_PIX_DEMO:"true",NAVE_AI_CONTEXTUAL_AUTO_ARRIVAL:"true",NAVE_AI_TEST_WA_ID:owner,
+  NAVE_AI_TEST_EXPIRES_AT:new Date(started+60000).toISOString(),OPENAI_API_KEY:"synthetic",
+ },logger:{warn(){}},fetcher:async()=>({ok:false})});
+ const run=(id,body)=>handle("+"+owner,{id,type:"text",text:{body}},async msg=>calls.push(msg));
+ await run("a","Oi boa tarde preciso de uma corrida");
+ assert.match(calls.at(-1),/Em qual endereço você está\?/);
+ assert.doesNotMatch(calls.at(-1),/destino/i);
+ await run("b","Estou na Rodoviária");
+ await run("c","Isso, vou lá pra Churrascaria 4 irmão");
+ assert.match(calls.at(-1),/Embarque: Rodoviária.*\nDestino: Churrascaria 4 Irmãos, Rua Minas Gerais, 65/);
+ assert.doesNotMatch(calls.at(-1),/R\$/);
+ await run("d","Exatamente");
+ assert.match(calls.at(-1),/só via Pix/);
+ await run("e","Pode ser cartão?");
+ assert.doesNotMatch(calls.at(-1),/Rafael|DEMO/);
+ await run("f","Pode sim");
+ await run("f","Pode sim");
+ assert.match(calls.at(-2),/Rafael.*corrida![\s\S]*4,9[\s\S]*Onix prata[\s\S]*DEMO-01/);
+ assert.match(calls.at(-1),/NAVE-DEMO-SEM-VALOR[\s\S]*Não faça nenhum pagamento/);
+ assert.equal(timers.length,1);
+ timers[0]();
+ await run("g","Valeu");
+ assert.equal(calls.filter(m=>m.includes("A sua nave chegou")).length,1);
+});

@@ -171,6 +171,7 @@ function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.no
   const previewModule=env.NAVE_AI_CONTEXTUAL_PREVIEW==="true"?require("./contextual-preview"):null;
   const preview=previewModule?.contextual;
   const natural=preview&&env.NAVE_AI_CONTEXTUAL_MODEL==="true"?require("./natural-turn"):null;
+  const brandFlow=preview&&env.NAVE_AI_CONTEXTUAL_PIX_DEMO==="true";
   let previous=null;
   let session=null,queue=Promise.resolve(),calls=0,released=false;
   const seen=new Map();
@@ -233,13 +234,13 @@ function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.no
       if(!env.OPENAI_API_KEY)return null;
       if(session?.phase==="ended"&&small==="cotar"){released=true;return null;}
       const first=!session;
-      if(!session){fixedDeadline=Math.min(now()+duration,sessionEndsAt);session={phase:"intake",hint:{},rideId:1};}
+      if(!session){fixedDeadline=Math.min(now()+duration,sessionEndsAt);session={phase:"intake",hint:{},rideId:1,brandFlow};}
       if(now()>=fixedDeadline)return null;
       const valid=raw.length>0&&raw.length<=240&&!/[<>]/.test(raw);
       const spoken=valid?await talk(raw,session):null;
       if(now()>=fixedDeadline)return null;
       let draft={...session,hint:{...session.hint},alternates:{...session.alternates}};
-      let text=message.type==="location"?previewModule.pickupPin(draft,message.location):valid?preview(draft,raw):"Pode escrever onde te pego e pra onde vamos, ou mandar o pino do embarque?";
+      let text=message.type==="location"?previewModule.pickupPin(draft,message.location):valid?preview(draft,raw):"Em qual endereço você está? Se for mais fácil, manda sua localização.";
       const untouched=draft.phase===session.phase&&draft.pickup===session.pickup&&draft.destination===session.destination;
       const safe=!/[?]/.test(raw)&&!/\b(?:nao|talvez|sera|se|mas)\b/.test(normalize(raw));
       if(spoken&&untouched&&safe){
@@ -334,23 +335,24 @@ function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.no
     },8000);
     timer?.unref?.();
   }
+  const demoPix="*Pix da NAVE · R$ 14,00*\nChave fictícia: NAVE-DEMO-SEM-VALOR\nNão faça nenhum pagamento.";
+  async function deliver(entry,send){
+    while(entry.next<entry.messages.length){await send(entry.messages[entry.next]);entry.next++;}
+    if(entry.arrival&&!entry.scheduled){entry.scheduled=true;scheduleArrival(send,entry.arrival);}
+  }
   return function handle(from,message,send) {
     if(!enabled||from!== "+"+sender||typeof message.id!=="string"||message.id.length>200)return Promise.resolve(false);
     const work=queue.then(async()=>{
       const old=seen.get(message.id);
-      if(old){
-        if(old.reply&&!old.sent){await send(old.reply);old.sent=true;}
-        return true;
-      }
+      if(old){await deliver(old,send);return true;}
       const before=session?.phase;
       const reply=await classify(message);
       if(reply===null)return false;
-      // Limit memory; once reached no user message can trigger another provider call.
-      if(seen.size>=256){session={step:"ended"};return true;}
-      const entry={reply,sent:false};
+      if(seen.size>=256){session={step:"ended",phase:"ended"};return true;}
+      const dispatch=before!=="mock_arrival"&&session?.phase==="mock_arrival";
+      const entry={messages:dispatch&&brandFlow?[reply,demoPix]:[reply],next:0,arrival:dispatch?session:null,scheduled:false};
       seen.set(message.id,entry);
-      await send(reply);entry.sent=true;
-      if(before!=="mock_arrival"&&session?.phase==="mock_arrival")scheduleArrival(send,session);
+      await deliver(entry,send);
       return true;
     });
     queue=work.catch(()=>null);
