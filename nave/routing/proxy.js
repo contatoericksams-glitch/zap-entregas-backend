@@ -17,8 +17,9 @@ function createGateway({secret, upstream=fetch, origin="http://127.0.0.1:5099"}=
     if(req.method!=="GET") return finish(405,{error:"method"});
     if(req.url==="/healthz") {
       try{
-        const p=await upstream(origin+"/nearest/v1/driving/-53.743,-24.725?number=1", {signal:AbortSignal.timeout(1500)});
-        const ok=p.ok&&(await p.json())?.code==="Ok";
+        const p=await upstream(origin+"/route/v1/driving/-53.750312,-24.734245;-53.759739,-24.734871?overview=false&steps=false&radiuses=80;80", {signal:AbortSignal.timeout(1500)});
+        const probe=await p.json(), route=probe.routes?.[0];
+        const ok=p.ok&&probe?.code==="Ok"&&Number.isFinite(route?.distance)&&route.distance>100&&Number.isFinite(route?.duration)&&route.duration>15;
         return finish(ok?200:503,{ready:ok});
       }catch{return finish(503,{ready:false});}
     }
@@ -39,9 +40,14 @@ function createGateway({secret, upstream=fetch, origin="http://127.0.0.1:5099"}=
 }
 if(require.main===module){
   const server=createGateway({secret:process.env.NAVE_ROUTING_TOKEN});
-  const osrm=spawn("osrm-routed",["--algorithm","mld","--ip","127.0.0.1","--port","5099","--threads","1","/routing-data/nave.osrm"],{stdio:"ignore"});
+  const osrm=spawn("osrm-routed",["--algorithm","mld","--ip","127.0.0.1","--port","5099","--threads","1","/routing-data/nave.osrm"],{stdio:["ignore","pipe","pipe"]});
   osrm.on("error",()=>{console.error("Route engine start failed");process.exit(1);});
-  osrm.on("exit",()=>process.exit(1));
+  // Observe startup only; never retain later request output or coordinates.
+  let startup="", listening=false;
+  for (const stream of [osrm.stdout,osrm.stderr]) stream.on("data",chunk=>{
+    if(!listening){startup=(startup+chunk.toString()).slice(-2300);if(/running and waiting for requests|listening/i.test(startup)) listening=true;}
+  });
+  osrm.on("exit",(code,signal)=>{console.error("Route engine exited",code,signal,listening?"":startup);process.exit(1);});
   const stop=()=>{osrm.kill("SIGTERM");server.close(()=>process.exit(0));};
   process.on("SIGTERM",stop);process.on("SIGINT",stop);
   server.listen(Number(process.env.PORT||10000),"0.0.0.0");
