@@ -1,10 +1,9 @@
 FROM ghcr.io/project-osrm/osrm-backend:26.10.0-debian AS extract
 USER root
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl osmium-tool && rm -rf /var/lib/apt/lists/*
-RUN mkdir /routing-data && curl --fail --location --retry 2 --max-time 300 \
-    https://download.geofabrik.de/south-america/brazil/sul/sul-261201.osm.pbf -o /tmp/sul.osm.pbf \
-  && osmium extract -s smart -S types=restriction -b -54.13,-24.93,-53.53,-24.55 /tmp/sul.osm.pbf -o /routing-data/nave.osm.pbf \
-  && rm /tmp/sul.osm.pbf \
+COPY map/part-00 map/part-01 /source-map/
+RUN mkdir /routing-data \
+  && cat /source-map/part-00 /source-map/part-01 > /routing-data/nave.osm.pbf \
+  && echo '92a417668adf0953dad0f3143966dc1dd51b559d73ca55ef6ef5170f8e9f8a57  /routing-data/nave.osm.pbf' | sha256sum -c - \
   && osrm-extract -t 2 -p /opt/car.lua /routing-data/nave.osm.pbf \
   && osrm-partition -t 2 /routing-data/nave.osrm \
   && osrm-customize -t 2 /routing-data/nave.osrm \
