@@ -11,7 +11,7 @@ RUN mkdir /routing-data \
 FROM ghcr.io/project-osrm/osrm-backend:26.10.0-debian
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends nodejs && rm -rf /var/lib/apt/lists/*
-COPY --from=extract /routing-data /routing-data
+COPY --chown=65534:65534 --from=extract /routing-data /routing-data
 COPY proxy.js /app/proxy.js
 USER 65534:65534
 ENTRYPOINT []
