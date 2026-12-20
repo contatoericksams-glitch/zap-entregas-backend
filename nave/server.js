@@ -43,7 +43,7 @@ app.get("/healthz", (_req, res) => res.status(200).json({
   service: "nave-whatsapp",
   running: true,
   integrationReady: canReceive(),
-  quoteMode: "primeira-classe-confirmed-pins", addressSuggestions:"local-2026-12", addressPinFallback:true, cnefeAddressIndex:true,
+  quoteMode: "primeira-classe-confirmed-pins", addressSuggestions:"local-2026-12", addressPinFallback:true, cnefeAddressIndex:true, destinationInput:"address-or-place",
   commercialRidesEnabled: false,
 }));
 
@@ -158,7 +158,7 @@ async function processWebhook(payload) {
             : await handlePassengerMessage(contactId, message));
           await sendWhatsAppMessage(message.from, reply);
         } else {
-          await sendWhatsAppMessage(message.from, "NAVE ⚡ Envie uma mensagem de texto ou a localização do WhatsApp. Digite COTAR para ver uma estimativa.");
+          await sendWhatsAppMessage(message.from, "NAVE ⚡ Envie uma mensagem de texto. Digite COTAR para ver uma estimativa.");
         }
         await supabase.from("nave_wa_message_events")
           .update({ processed_at: new Date().toISOString(), delivery_status: "processed" })

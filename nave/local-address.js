@@ -43,10 +43,15 @@ function buildCatalog(source, registry={}) {
   }
   const streets=[...new Map([...Object.entries(registry).flatMap(([name,rows])=>[...new Set(rows.map(a=>a[2]))].map(city=>[name,city])),...source.streets].map(x=>[norm(x[0])+"@"+x[1],x])).values()].map(([name,city])=>({name,city,key:streetKey(name),type:streetType(name)}));
   const houses=source.addresses.map(([street,num,sub,city,lat,lng,node])=>({street,num,sub,city,lat,lng,node,key:streetKey(street),type:streetType(street),label:format(street,num,sub,city)}));
-  const places=source.places.map(([name,street,num,sub,city,lat,lng,specific])=>({
+  const places=source.places.map(row=>{
+    let [name,street,num,sub,city,lat,lng,specific]=row;
+    // City confirms the address of the terminal; OSM supplies its mapped location, not an entrance.
+    const terminal=norm(name)==="rodoviaria de toledo" && city==="Toledo" && num==="2526";
+    if(terminal){street="Rua Barão do Rio Branco";sub="Centro";}
+    return {
     name,city,lat,lng,street,num,sub,specific:!!specific||!!(street&&/^\d{1,6}[A-Z]?$/.test(num)),
-    entranceUnverified:!specific, key:norm(name),alias:/^unidade de pronto atendimento/.test(norm(name))?"upa":"",label:name+" · "+format(street,num,sub,city)
-  }));
+    entranceUnverified:!specific, key:norm(name),alias:terminal?"terminal rodoviario alcido leonardi":/^unidade de pronto atendimento/.test(norm(name))?"upa":"",label:name+" · "+format(street,num,sub,city),terminal};
+  });
   function rank(target,query) {
     if(target===query) return 0;
     if(target.startsWith(query)) return 1;
@@ -71,10 +76,13 @@ function buildCatalog(source, registry={}) {
         return {kind:"point",point:best};
       return {kind:"missing"};
     }
+    const verifiedTerminal=places.find(p=>p.terminal&&here(p.city,area)&&(!type||type==="rua")&&
+      [streetKey(p.street)+" "+p.num,streetKey(p.street)+" "+p.num+" centro"].includes(key));
+    if(verifiedTerminal) return {kind:"point",point:{...verifiedTerminal,label:verifiedTerminal.label+" (entrada não verificada)"}};
     const exactStreet=streets.some(s=>s.key===key&&acceptable(s));
     const numberAt=exactStreet?-1:chunks.findIndex((part,index)=>index>0&&/^\d{1,6}[a-z]?$/.test(part)&&streets.some(s=>s.key===chunks.slice(0,index).join(" ")&&acceptable(s)));
     if (numberAt>0) return {kind:"number_unmapped"};
-    const matchesPlace=places.map((p,id)=>({p,id,score:Math.min(rank(p.key,key),p.alias?rank(p.alias,key):Infinity)})).filter(x=>here(x.p.city,area)&&Number.isFinite(x.score));
+    const matchesPlace=places.map((p,id)=>({p,id,score:Math.min(norm(input)===p.key?0:Infinity,rank(p.key,key),p.alias?rank(p.alias,key):Infinity)})).filter(x=>here(x.p.city,area)&&Number.isFinite(x.score));
     const grouped = new Map();
     for (const entry of matchesPlace.sort((a,b)=>a.score-b.score||b.p.specific-a.p.specific)) {
       const old=grouped.get(entry.p.label);
@@ -102,7 +110,7 @@ function buildCatalog(source, registry={}) {
     const p=places[id];
     if(!p || !p.specific) return p;
     const c=officialMatch(streetKey(p.street)+" "+p.num+(p.sub?" "+norm(p.sub):""),norm(p.city).split(",")[0],streetType(p.street));
-    if(c?.kind==="point"&&distance(p,c.point)<70) return {...p,lat:c.point.lat,lng:c.point.lng,label:p.label+" (endereço no mapa)"};
+    if(c?.kind==="point"&&distance(p,c.point)<70) return {...p,lat:c.point.lat,lng:c.point.lng,label:p.label+" (entrada não verificada)"};
     return p.entranceUnverified?{...p,label:p.label+" (entrada não verificada)"}:p;
   }
   function describePin(point) {

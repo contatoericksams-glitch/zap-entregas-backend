@@ -37,12 +37,12 @@ test("keeps both confirmations mandatory; rejects a stale button; blocks 45.1 km
  assert.notEqual(first.buttons[0].id,changed.buttons[0].id);
  assert.match(await send(btn(first.buttons[0].id)),/mais recente/);
  assert.match(await send(btn(changed.buttons[0].id)),/Embarque confirmado/);
- const candidate=await send(dest);assert.match(candidate.text,/destino/);assert.equal(calls,0);
+ const candidate=await send(txt("Rodoviária de Toledo"));assert.match(candidate.text,/destino/);assert.equal(calls,0);
  assert.match(await send(btn(candidate.buttons[0].id)),/45,1 km.*Não vou calcular tarifa/s);
  assert.equal(db.tables.nave_wa_ride_requests[0].route_distance_m,null);
- assert.match(await send(btn(candidate.buttons[1].id)),/outro pino/);
+ assert.match(await send(btn(candidate.buttons[1].id)),/endereço do destino/);
  assert.match(await send(btn(candidate.buttons[0].id)),/mais recente/);
- const replacement=await send(path(-24.733,-53.75,"Destino corrigido"));
+ const replacement=await send(txt("Morbeh supermercado"));
  meter=2200;
  assert.match(await send(btn(replacement.buttons[0].id)),/Primeira Classe/);
  assert.equal(calls,2);

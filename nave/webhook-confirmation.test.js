@@ -89,7 +89,7 @@ test("webhook: sends two pin cards, deduplicates delivery and quotes only confir
   assert.ok(options.interactive.action.buttons.length<=3);
   const chosen=await run(button(options.interactive.action.buttons[0].reply.id));
   if(chosen.type==="interactive") { assert.match(chosen.interactive.body.text,/Confirme o destino/); await run(button(chosen.interactive.action.buttons[1].reply.id)); }
-  else assert.match(chosen.text.body,/envie o pino/i);
+  else { assert.match(chosen.text.body,/endereço do destino/i); assert.doesNotMatch(chosen.text.body,/pino/i); }
   assert.equal(routes.length,0);
   const remote=await run(txt("Morbeh supermercado"));
   assert.match(remote.interactive.body.text,/Rua dos Pioneiros/);
@@ -98,12 +98,15 @@ test("webhook: sends two pin cards, deduplicates delivery and quotes only confir
   await run(button(remote.interactive.action.buttons[1].reply.id));
   // With no verified catalog pin, a named place cannot lead directly to a fare.
   const unverified=await run(txt("UPA Toledo"));
-  assert.match(unverified.text.body,/envie o pino.*Nenhuma tarifa foi calculada/is);
+  assert.match(unverified.text.body,/endereço do destino.*Nenhuma tarifa foi calculada/is);
+  assert.doesNotMatch(unverified.text.body,/pino/i);
   assert.equal(routes.length,0);
   assert.equal(db.tables.get("nave_wa_ride_requests")[0].destination_lat??null,null);
-  // Fictional coordinates: tests the UI contract, not the location of any UPA.
-  await run({...point(-24.732,-53.752),location:{...point(-24.732,-53.752).location,name:"UPA Toledo (pino fictício de teste)"}});
-  assert.match(outgoing.at(-1).interactive.body.text,/UPA Toledo \(pino fictício de teste\)/);
+  const gps=await run(point(-24.732,-53.752));
+  assert.match(gps.text.body,/Digite o endereço do destino/);
+  const terminal=await run(txt("Rodoviária de Toledo"));
+  assert.match(terminal.interactive.body.text,/Rua Barão do Rio Branco, 2526/);
+  assert.match(terminal.interactive.body.text,/entrada não verificada/);
   const [destination,correct]=verifyPin();
   assert.deepEqual([destination.title,correct.title],["Confirmar","Corrigir"]);
   assert.equal(routes.length,0);
@@ -111,7 +114,7 @@ test("webhook: sends two pin cards, deduplicates delivery and quotes only confir
   assert.match(blocked.text.body,/45,1 km.*Não vou calcular tarifa/s);
   assert.equal(db.tables.get("nave_wa_ride_requests")[0].route_distance_m,null);
   await run(button(correct.id));
-  await run(point(-24.733,-53.75));
+  await run(txt("Morbeh supermercado"));
   const [replacement]=verifyPin();
   assert.match((await run(button(destination.id))).text.body,/mais recente/);
   assert.equal(routes.length,1);

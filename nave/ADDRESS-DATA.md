@@ -33,3 +33,7 @@ the urban Toledo district, Novo Sobradinho and Ouro Verde do Oeste.
 No person names, apartment complements, IDs or registry attributes are served.
 Conflicting geocodes are retained as ambiguity markers, not averaged.
 A coordinate at a mapped establishment is not a claim of an exact entrance.
+
+Terminal Rodoviário Alcido Leonardi, address-only enrichment:
+https://pmt.toledo.pr.gov.br/servicos/turismo/cooarte-cooperativa-de-artesaos-de-toledo
+The coordinates remain OpenStreetMap's mapped terminal, not a verified entrance.

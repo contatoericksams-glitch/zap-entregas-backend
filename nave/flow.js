@@ -116,7 +116,10 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
         return "NAVE ⚡ Antes de cotar, precisamos confirmar o embarque. Envie o pino do embarque.";
       }
       const phase = state.step === "awaiting_pickup" ? "pickup" : "destination";
+      const destination = phase === "destination";
+      const destDetails = "Digite o endereço do destino com rua, número e bairro ou cidade. Se for um comércio, informe o nome e a unidade ou um ponto de referência conhecido.";
       const previous = fromRow(req,phase);
+      if(destination && message.type==="location") return destDetails;
       const answer = pointCommand(message,req,phase,previous);
       if (answer === "stale") return "Este botão ou código não é do ponto atual. Use a confirmação mais recente.";
       if (answer === "no") {
@@ -125,7 +128,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
           [phase+"_confirmed_at"]:null,route_distance_m:null,route_duration_s:null,
           updated_at:new Date(Math.max(Date.now(),(Date.parse(req.updated_at)||0)+1)).toISOString(),
         }).eq("id",req.id).eq("status","draft"),"clear_unconfirmed_point");
-        return "Envie outro pino, o nome do lugar ou o endereço. Nenhuma tarifa foi calculada.";
+        return destination ? destDetails : "Envie outro pino, o nome do lugar ou o endereço. Nenhuma tarifa foi calculada.";
       }
       if (answer !== "yes") {
         const waitingPin = previous===null && String(req[phase+"_label"]||"").startsWith(statedPrefix);
@@ -145,20 +148,25 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
         let point;
         if(selection) {
           point=selection[1].toLowerCase()===revision ? catalog.placePoint(Number(selection[2])) : null;
-          if(!point) return "Essa opção não vale mais. Digite o endereço de novo ou mande um pino.";
-          if(!point.specific) return "Encontrei *"+point.label+"*, mas não tenho a entrada exata no mapa. Envie o pino do ponto certo pelo WhatsApp. Nenhuma tarifa foi calculada.";
+          if(!point) return destination ? "Essa opção não vale mais. "+destDetails : "Essa opção não vale mais. Digite o endereço de novo ou mande um pino.";
+          if(!point.specific) return "Encontrei *"+point.label+"*, mas a localização ainda não está clara. "+(destination?destDetails:requestPin)+" Nenhuma tarifa foi calculada.";
         } else if (message.type === "interactive" || /^(sim|nao|confirmar|corrigir)$/.test(cmd)) {
-          return previous ? confirmationCard(req,phase,previous) : "Digite um endereço ou envie o pino primeiro.";
+          return previous ? confirmationCard(req,phase,previous) : destination ? destDetails : "Digite um endereço ou envie o pino primeiro.";
         } else if(message.type==="text") {
           const manual=text.match(/^endere[cç]o\s*[:=-]\s*(.+)$/i);
           if (manual) {
             const label=statedAddress(manual[1]);
             if (!/\p{L}{3}/u.test(label) || !/\b[0-9]{1,6}[a-z]?\b/i.test(label))
               return "Digite ENDEREÇO: seguido de rua, número e bairro ou cidade.";
-            if (previous?.label === "Localização enviada pelo WhatsApp")
+            if(destination) {
+              const result=catalog.search(label);
+              if(result.kind!=="point") return destDetails;
+              point=result.point;
+            } else if (previous?.label === "Localização enviada pelo WhatsApp")
               point={...previous,label:statedPrefix+label};
             else return rememberAndAskForPin(label);
           } else if (/^\d{1,6}[a-z]?$/.test(cmd)) {
+            if(destination) return destDetails;
             return waitingPin ? "Já anotei o endereço completo. Agora só falta o pino. "+requestPin
               : "Só o número não identifica o local. Envie rua e número juntos, ou mande o pino.";
           }
@@ -167,25 +175,26 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
           else if(result.kind==="places") {
             const options=result.options;
             if(options.length===1 && !options[0].p.specific)
-              return "Encontrei *"+options[0].p.label+"*, mas não tenho a entrada exata no mapa. Envie o pino do ponto certo pelo WhatsApp. Nenhuma tarifa foi calculada.";
+              return "Encontrei *"+options[0].p.label+"*, mas a localização ainda não está clara. "+(destination?destDetails:requestPin)+" Nenhuma tarifa foi calculada.";
             const stable = options.filter(({p,id})=>p.specific || !catalog.places[id].specific);
-            if(stable.length!==options.length) return "Há mais de um lugar com o mesmo nome sem endereço suficiente pra distinguir. Envie o pino do ponto certo pelo WhatsApp.";
+            if(stable.length!==options.length) return "Há mais de um lugar com esse nome. "+(destination?destDetails:requestPin);
             return {kind:"pilot_place_options", text:"Qual desses lugares?\n"+options.map(({p,id},n)=>
               (n+1)+". "+p.label.slice(0,160)+" (responda LUGAR "+revision+" "+id+")"
-            ).join("\n")+"\nSe não for nenhum, envie um pino."+mapCredit,buttons:options.map(({id},n)=>({id:"nave_lugar_"+revision+"_"+id,title:"Opção "+(n+1)}))};
+            ).join("\n")+(destination?"\nSe não for nenhum, informe o bairro ou a unidade.":"\nSe não for nenhum, envie um pino.")+mapCredit,buttons:options.map(({id},n)=>({id:"nave_lugar_"+revision+"_"+id,title:"Opção "+(n+1)}))};
           } else if(result.kind==="streets") {
             return "Encontrei estas ruas. Envie o nome, o número e a cidade da opção certa:\n"+
               result.options.map(s=>"• "+s.name+", "+s.city).join("\n")+
-              "\nSe não estiver na lista, envie o pino pelo WhatsApp."+mapCredit;
+              (destination?"\nSe não estiver na lista, escreva o nome do lugar e a cidade.":"\nSe não estiver na lista, envie o pino pelo WhatsApp.")+mapCredit;
           } else if(result.kind==="ambiguous_number") {
             return "Encontrei mais de um ponto para esse número. Envie *rua, número, bairro e cidade* pra eu separar as opções. Se você não estiver lá, também pode mandar o nome do estabelecimento. Não vou chutar a localização.";
           } else if(result.kind==="number_unmapped") {
-            return rememberAndAskForPin(text);
+            return destination ? "Encontrei a rua, mas não localizei esse número. "+destDetails : rememberAndAskForPin(text);
           }
         } else {
-          try { point=await resolve(message);if(point&&waitingPin)point={...point,label:req[phase+"_label"]}; } catch (_) { return "Não consegui verificar o ponto agora. Envie outro pino pelo WhatsApp."; }
+          try { point=await resolve(message);if(point&&waitingPin)point={...point,label:req[phase+"_label"]}; } catch (_) { return destination ? "Não consegui encontrar o destino. "+destDetails : "Não consegui verificar o ponto agora. Envie outro pino pelo WhatsApp."; }
         }
         if (!point || !insideTestArea(point.lat,point.lng)) {
+          if(destination) return "Não consegui localizar o destino. "+destDetails+" Nenhuma tarifa foi calculada.";
           return "Não consegui identificar um ponto único e seguro. Toque em 📎 Localização e envie o pino certo. Nenhuma tarifa foi calculada.";
         }
         const saved=errorCheck(await supabase.from("nave_wa_ride_requests").update({
@@ -200,7 +209,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
           pickup_confirmed_at:new Date().toISOString(),updated_at:new Date().toISOString(),
         }).eq("id",req.id).eq("status","draft"),"confirm_pickup");
         await updateState(contactId,"awaiting_destination",req.id);
-        return "✅ Embarque confirmado. Agora digite o endereço ou lugar de destino, ou envie o pino.";
+        return "✅ Embarque confirmado. Agora digite o endereço ou o nome do destino.";
       }
       const pickup=fromRow(req,"pickup"),point=previous;
       let route;
@@ -209,10 +218,10 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
         route=await routeFor(pickup,point);
         if(!Number.isFinite(route?.distance)||route.distance<100||!Number.isFinite(route.duration)||route.duration<15)throw Error("Invalid route");
       } catch (_) {
-        return "Não consegui calcular uma rota confiável agora. Use a última confirmação pra tentar de novo ou corrija o pino. Nenhuma tarifa foi calculada.";
+        return "Não consegui calcular uma rota confiável agora. Use a última confirmação pra tentar de novo ou corrija o endereço. Nenhuma tarifa foi calculada.";
       }
       if(route.distance>maxPilotRouteMeters){
-        return "⚠️ A rota encontrada deu "+(route.distance/1000).toFixed(1).replace(".",",")+" km, acima do limite desta consulta. Não vou calcular tarifa. Digite *REINICIAR* para conferir os dois pinos.";
+        return "⚠️ A rota encontrada deu "+(route.distance/1000).toFixed(1).replace(".",",")+" km, acima do limite desta consulta. Não vou calcular tarifa. Digite *REINICIAR* para conferir o embarque e o destino.";
       }
       const cents=quoteCents(route);
       // No paid ride or offer. Keep this draft unbookable in the legacy schema.
