@@ -89,3 +89,35 @@ test("dispatch schedules one automatic arrival and cancellation prevents it", as
  assert.equal(out.filter(r=>r.includes("A sua nave chegou")).length,cancel?0:1);
  }
 });
+test("continuous sentence splits the places, a followup bairro updates that leg only",async()=>{
+ const f=fixture();
+ const msg=await f.say("Estou na rua Barão do Rio Branco 2526 bairro equivocado vou até o max atacadista");
+ assert.match(msg,/bairro está diferente/);
+ assert.match(msg,/Destino mantido: Max Atacadista/);
+ assert.doesNotMatch(msg,/R\$/);
+ const fixed=await f.say("Bairro Centro");
+ assert.match(fixed,/Embarque:.*2526, Centro/);
+ assert.match(fixed,/Destino: Max Atacadista/);
+ assert.doesNotMatch(fixed,/R\$/);
+ assert.match(await f.say("Isso mesmo"),/R\$ 14,00/);
+});
+test("clarification belongs to the pending destination when pickup is empty",async()=>{
+ const f=fixture();
+ const issue=await f.say("Destino: Rua Barão do Rio Branco 2526, bairro equivocado, Toledo");
+ assert.match(issue,/^.*Destino:/ms);
+ const fixed=await f.say("É no Centro");
+ assert.match(fixed,/vamos pra .*2526, Centro.*Onde te pego/);
+ assert.doesNotMatch(fixed,/R\$/);
+});
+test("a WhatsApp location is pickup, preserves destination, and doesn't leak coordinates or assert an unknown address",async()=>{
+ const out=[];
+ const handle=createFullAiPilot({now:()=>started,env:{NAVE_FULL_AI_TEST:"true",NAVE_AI_CONTEXTUAL_PREVIEW:"true",NAVE_AI_TEST_WA_ID:owner,NAVE_AI_TEST_EXPIRES_AT:new Date(started+60000).toISOString(),OPENAI_API_KEY:"synthetic"}});
+ const say=(msg)=>handle("+"+owner,msg,async r=>out.push(r));
+ await say({id:"a",type:"text",text:{body:"Quero ir pro Max"}});
+ await say({id:"b",type:"location",location:{latitude:-24.700345,longitude:-53.700357,address:"Não use este rótulo sem verificar"}});
+ assert.match(out.at(-1),/Embarque: Pino que você compartilhou/);
+ assert.match(out.at(-1),/Destino: Max/);
+ assert.doesNotMatch(out.at(-1),/24\.700|53\.700|Não use|R\$/);
+ await say({id:"c",type:"text",text:{body:"Sim"}});
+ assert.match(out.at(-1),/R\$ 14,00/);
+});

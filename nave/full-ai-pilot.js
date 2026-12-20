@@ -168,7 +168,8 @@ function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.no
   const maxConfigured=Number(env.NAVE_AI_TEST_MAX_CALLS??12);
   const max=Number.isInteger(maxConfigured)&&maxConfigured>=9&&maxConfigured<=15?maxConfigured:12;
   const duration=25*60*1000;
-  const preview=env.NAVE_AI_CONTEXTUAL_PREVIEW==="true"?require("./contextual-preview").contextual:null;
+  const previewModule=env.NAVE_AI_CONTEXTUAL_PREVIEW==="true"?require("./contextual-preview"):null;
+  const preview=previewModule?.contextual;
   const natural=preview&&env.NAVE_AI_CONTEXTUAL_MODEL==="true"?require("./natural-turn"):null;
   let previous=null;
   let session=null,queue=Promise.resolve(),calls=0,released=false;
@@ -237,8 +238,8 @@ function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.no
       const valid=raw.length>0&&raw.length<=240&&!/[<>]/.test(raw);
       const spoken=valid?await talk(raw,session):null;
       if(now()>=fixedDeadline)return null;
-      let draft={...session,hint:{...session.hint}};
-      let text=valid?preview(draft,raw):"Pode me mandar o embarque e o destino por escrito?";
+      let draft={...session,hint:{...session.hint},alternates:{...session.alternates}};
+      let text=message.type==="location"?previewModule.pickupPin(draft,message.location):valid?preview(draft,raw):"Pode escrever onde te pego e pra onde vamos, ou mandar o pino do embarque?";
       const untouched=draft.phase===session.phase&&draft.pickup===session.pickup&&draft.destination===session.destination;
       const safe=!/[?]/.test(raw)&&!/\b(?:nao|talvez|sera|se|mas)\b/.test(normalize(raw));
       if(spoken&&untouched&&safe){
@@ -252,11 +253,12 @@ function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.no
         else if(session.phase==="quote"&&spoken.action==="request_driver"&&/\b(?:chama|chame|chamar|manda|mandar|pode|solicita)\b/.test(m))normalized="pode chamar";
         else if(["intake","quote"].includes(session.phase)&&spoken.action==="edit_pickup"&&/\b(?:corrige|corrigir|muda|troca|ajusta)\b/.test(m))normalized="corrigir embarque";
         else if(["intake","quote"].includes(session.phase)&&spoken.action==="edit_destination"&&/\b(?:corrige|corrigir|muda|troca|ajusta)\b/.test(m))normalized="corrigir destino";
-        if(normalized){draft={...session,hint:{...session.hint}};text=preview(draft,normalized);}
+        if(normalized){draft={...session,hint:{...session.hint},alternates:{...session.alternates}};text=preview(draft,normalized);}
       }
       session=draft;
       const ack=spoken&&natural.safeAck(spoken.ack);
-      if(ack&&!/^(?:Olá|Bom dia|Boa tarde|Boa noite)!/i.test(text)&&!["mock_arrival","arrived","ongoing","ended"].includes(session.phase))text=ack+" "+text;
+      const greeted=/^(?:oi|ol[aá]|bom dia|boa tarde|boa noite)\b/i.test(raw.trim());
+      if(ack&&(greeted||!/^(?:oi|ol[aá]|bom dia|boa tarde|boa noite)\b/i.test(ack))&&!/^(?:Olá|Bom dia|Boa tarde|Boa noite)!/i.test(text)&&!["mock_arrival","arrived","ongoing","ended"].includes(session.phase))text=ack+" "+text;
       else if(ack&&/^(?:Olá|Bom dia|Boa tarde|Boa noite)!/i.test(ack)&&/^(?:Olá|Bom dia|Boa tarde|Boa noite)!/i.test(text))
         text=text.replace(/^(?:Olá|Bom dia|Boa tarde|Boa noite)!/i,ack);
       return ((first?"*Prévia privada · sem cobrança e sem motorista real*\n\n":"")+text);
