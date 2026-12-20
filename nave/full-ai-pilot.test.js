@@ -206,3 +206,32 @@ test("destination Prefeitura works on first message without greeting or command"
   assert.equal(outside.requests.length,0);
   assert.doesNotMatch(outside.sent[0],/1586/);
 });
+
+test("model CLARIFY cannot veto explicit Chamar motorista or Sim; local stages complete exactly once",async()=>{
+  for(const command of ["Chamar motorista","Sim"]){
+    const stages=[];
+    const f=fixture({fetcher:async(_url,opts)=>{
+      const req=JSON.parse(JSON.parse(opts.body).input[1].content);
+      stages.push(req.stage);
+      const intent=req.stage==="quote"?"CLARIFY":Object.keys(req.responseOptions).at(-1);
+      return {ok:true,json:async()=>answer({intent,response:req.responseOptions[intent][0]})};
+    }});
+    for(const msg of ["Quero ir pra o Max atacadista","Sim","Rodoviária","Sim"])await f.run(msg);
+    assert.match(f.sent.at(-1),/Preço fictício/);
+    await f.run(command);
+    assert.match(f.sent.at(-1),/resposta local.*\n.*A busca e a aceitação do motorista foram simuladas/);
+    assert.doesNotMatch(f.sent.at(-1),/Não avancei/);
+    for(const msg of ["Chegou","Iniciar corrida","Finalizar"])await f.run(msg);
+    assert.match(f.sent.at(-1),/Simulação concluída/);
+    assert.equal(stages.filter(stage=>stage==="quote").length,1);
+  }
+});
+test("ambiguous or negative question still cannot trigger the exact transition",async()=>{
+  const f=fixture();
+  for(const msg of ["Quero ir pra o Max atacadista","Sim","Rodoviária","Sim"])await f.run(msg);
+  await f.run("Não quero chamar motorista");
+  assert.match(f.sent.at(-1),/Não avancei/);
+  assert.doesNotMatch(f.sent.at(-1),/aceitação do motorista foram simuladas/);
+  await f.run("Chamar motorista");
+  assert.match(f.sent.at(-1),/aceitação do motorista foram simuladas/);
+});

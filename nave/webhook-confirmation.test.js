@@ -147,7 +147,7 @@ test("official signed webhook routes one full AI test without any database write
         const request=JSON.parse(body.input[1].content);
         modelCalls.push(request);
         assert.doesNotMatch(request.sentence,/10000000003|Rodoviária|Poupatempo|Max|Cirne|4022|2451|2526/i);
-        const intent=Object.keys(request.responseOptions).at(-1);
+        const intent=request.stage==="quote"?"CLARIFY":Object.keys(request.responseOptions).at(-1);
         return {ok:true,json:async()=>({status:"completed",output:[{type:"message",role:"assistant",content:[{type:"output_text",text:JSON.stringify({intent,response:request.responseOptions[intent][0]})}]}]})};
 
       }
@@ -177,7 +177,10 @@ test("official signed webhook routes one full AI test without any database write
   assert.equal(outgoing.length,9);
   assert.match(outgoing[1].text.body,/Boa tarde!.*Destino: Max Atacadista/);
   assert.match(outgoing[0].text.body,/Avenida Ministro Cirne Lima, 4022, Jardim Tocantins, Toledo/);
-  assert.ok(outgoing.every(msg=>msg.to===sender&&msg.text.body.startsWith("*SIMULAÇÃO NAVE* · IA")));
+  assert.ok(outgoing.every(msg=>msg.to===sender&&msg.text.body.startsWith("*SIMULAÇÃO NAVE*")));
+  assert.equal(outgoing.filter(msg=>msg.text.body.startsWith("*SIMULAÇÃO NAVE* · IA")).length,8);
+  const simulatedDispatch=outgoing.find(msg=>/aceitação do motorista foram simuladas/.test(msg.text.body));
+  assert.match(simulatedDispatch.text.body,/resposta local/);
   assert.match(outgoing.at(-1).text.body,/nada foi cobrado/);
   assert.equal(db.tables.size,1);
   await run("Quero ir pra o Max atacadista",{from:"10000000009"});

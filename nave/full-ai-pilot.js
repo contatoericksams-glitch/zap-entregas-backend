@@ -8,10 +8,16 @@ const expect={
   destination:"Agora me diga o destino: Rodoviária, Poupatempo, Max Atacadista ou Prefeitura de Toledo.",
   destinationConfirmation:"Confirma esse destino? Responda SIM ou CORRIGIR.",
   quote:"Quer simular o pedido? Diga CHAMAR MOTORISTA.",
-  dispatch:"A busca e a aceitação do motorista foram simuladas. Diga CHEGOU pra avançar.",
-  arrived:"O motorista fictício chegou. Diga INICIAR CORRIDA pra simular o embarque e a saída.",
-  underway:"A viagem fictícia começou. Diga FINALIZAR pra encerrar a simulação.",
+  dispatch:"Diga CHEGOU pra avançar.",
+  arrived:"Diga INICIAR CORRIDA pra simular o embarque e a saída.",
+  underway:"Diga FINALIZAR pra encerrar a simulação.",
 };
+const stageFact={
+  dispatch:"A busca e a aceitação do motorista foram simuladas.",
+  arrived:"O motorista fictício chegou.",
+  underway:"A viagem fictícia começou.",
+};
+const stagePrompt=step=>(stageFact[step]?stageFact[step]+"\n\n":"")+expect[step];
 const places={
   terminal:"Rodoviária de Toledo, Rua Barão do Rio Branco, 2526, Centro, Toledo",
   service:"Poupatempo Paraná, Rua Barão do Rio Branco, 2451, Centro, Toledo",
@@ -111,9 +117,9 @@ function next(session, value) {
     underway:/^(?:finalizar(?: corrida)?|encerrar corrida|cheguei|cheguei no destino|finaliza(?: a corrida)?)$/,
   };
   if(!valid[step]?.test(text))return null;
-  if(step==="quote"){session.step="dispatch";return {event:"mock_dispatch",body:expect.dispatch};}
-  if(step==="dispatch"){session.step="arrived";return {event:"mock_arrival",body:expect.arrived};}
-  if(step==="arrived"){session.step="underway";return {event:"mock_start",body:expect.underway};}
+  if(step==="quote"){session.step="dispatch";return {event:"mock_dispatch",body:stagePrompt("dispatch")};}
+  if(step==="dispatch"){session.step="arrived";return {event:"mock_arrival",body:stagePrompt("arrived")};}
+  if(step==="arrived"){session.step="underway";return {event:"mock_start",body:stagePrompt("underway")};}
   session.step="ended";
   return {event:"mock_finish",body:"Simulação concluída. Nenhuma corrida foi solicitada, nenhum motorista foi acionado e nada foi cobrado."};
 }
@@ -150,7 +156,7 @@ function resumePrompt(session) {
   if(step==="pickupConfirmation"&&session.pickup)return "Embarque: "+places[session.pickup]+"\n\n"+expect[step];
   if(step==="destinationConfirmation"&&session.destination)return "Destino: "+places[session.destination]+"\n\n"+expect[step];
   if(step==="quote")return "Preço fictício para demonstração: *R$ 14,00*. "+expect[step];
-  return expect[step];
+  return stagePrompt(step);
 }
 function aiPilotConfigured(env,at=Date.now()) {
   return env.NAVE_FULL_AI_TEST==="true" && /^[1-9]\d{7,14}$/.test(String(env.NAVE_AI_TEST_WA_ID??""))
@@ -235,19 +241,28 @@ function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.no
     if(start)return label("Este teste já está aberto. "+expect[session.step]);
     if(!valid)return label(intro+"Por segurança, use apenas texto com os lugares públicos da demonstração. "+expect[session.step]);
     const step=session.step;
+    const localDraft={...session};
+    const local=next(localDraft,raw);
     const request=requestFor(step,raw,session);
     if(request){
       const model=await phrase(request);
-      if(model?.intent==="CLARIFY")return label(intro+"Não avancei no teste. "+model.response,true);
+      if(model?.intent==="CLARIFY"&&!local)return label(intro+"Não avancei no teste. "+model.response,true);
       const intentText=model?.intent==="CONTINUE"?continuation[step]:canonical[model?.intent];
       if(intentText){
-        const current=next(session,intentText);
-        if(current&&request.intents[model.intent]===session.step)
+        const modelDraft={...session};
+        const current=next(modelDraft,intentText);
+        // Exact local commands are authoritative. The model may word that
+        // transition but cannot veto it or swap a known point or action.
+        const agrees=!local||["step","pickup","destination","pickupConfirmed","destinationConfirmed"]
+          .every(key=>modelDraft[key]===localDraft[key]);
+        if(current&&request.intents[model.intent]===modelDraft.step&&agrees){
+          session=modelDraft;
           return label(intro+copyPrompt(current.body,session.step,model.response),true);
+        }
       }
     }
-    const current=next(session,raw);
-    return label(intro+(current?.body||"Não avancei no teste. "+expect[session.step]));
+    if(local)session=localDraft;
+    return label(intro+(local?.body||"Não avancei no teste. "+expect[session.step]));
 
   }
   return function handle(from,message,send) {
