@@ -32,7 +32,7 @@ function insideTestArea(lat, lng) {
 }
 async function getJson(url, headers, ms) {
   const response = await fetch(url, { headers, signal: AbortSignal.timeout(ms) });
-  if (!response.ok) throw new Error("External route provider unavailable: " + response.status);
+  if (!response.ok) throw Object.assign(new Error("routing_http_error"),{routingStatus:response.status});
   return response.json();
 }
 const maxPilotRouteMeters=35000;
@@ -43,7 +43,19 @@ function statedAddress(value) {
 const mapCredit="\nDados: © OpenStreetMap — openstreetmap.org/copyright";
 
 const privateRoute = createRouteClient(process.env.NAVE_PRIVATE_OSRM_URL, getJson, process.env.NAVE_ROUTING_TOKEN);
-function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRoute}={}) {
+let routerWarm;
+let lastWarm=0;
+function warmRouting() {
+  if (!privateRoute || routerWarm || Date.now()-lastWarm<30000) return;
+  lastWarm=Date.now();
+  routerWarm=getJson(new URL("/healthz",process.env.NAVE_PRIVATE_OSRM_URL),{},45000)
+    .catch(()=>null).finally(()=>{routerWarm=null;});
+}
+function retryableRoutingError(error) {
+  return error?.name==="TimeoutError" || error?.name==="AbortError" ||
+    error instanceof TypeError || [408,429,500,502,503,504].includes(error?.routingStatus);
+}
+function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRoute, warm=warmRouting}={}) {
   async function updateState(contactId, step, requestId) {
     errorCheck(await supabase.from("nave_wa_conversation_states").upsert({
       contact_id: contactId, request_id: requestId || null, step,
@@ -66,6 +78,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
   }
   async function start(contactId, state) {
     if (state?.step && state.step !== "idle") await reset(contactId, state, "Reinício do teste pelo passageiro");
+    warm();
     const record = errorCheck(await supabase.from("nave_wa_ride_requests")
       .insert({ passenger_contact_id: contactId, status: "draft", quote_is_test_only: true })
       .select("id").single(), "create_test_request");
@@ -209,16 +222,34 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
           pickup_confirmed_at:new Date().toISOString(),updated_at:new Date().toISOString(),
         }).eq("id",req.id).eq("status","draft"),"confirm_pickup");
         await updateState(contactId,"awaiting_destination",req.id);
+        warm();
         return "✅ Embarque confirmado. Agora digite o endereço ou o nome do destino.";
       }
       const pickup=fromRow(req,"pickup"),point=previous;
       let route;
       try {
         if(!pickup||!point||!insideTestArea(pickup.lat,pickup.lng)||!insideTestArea(point.lat,point.lng))throw Error("Invalid points");
-        route=await routeFor(pickup,point);
-        if(!Number.isFinite(route?.distance)||route.distance<100||!Number.isFinite(route.duration)||route.duration<15)throw Error("Invalid route");
-      } catch (_) {
-        return "Não consegui calcular uma rota confiável agora. Use a última confirmação pra tentar de novo ou corrija o endereço. Nenhuma tarifa foi calculada.";
+        try { route=await routeFor(pickup,point); }
+        catch(error) {
+          if(!retryableRoutingError(error)) throw error;
+          route=await routeFor(pickup,point);
+        }
+        if(!Number.isFinite(route?.distance)||route.distance<100||!Number.isFinite(route.duration)||route.duration<15)
+          throw Error("Invalid route");
+      } catch (error) {
+        // Diagnostics contain neither passenger details nor route coordinates.
+        const status=Number.isInteger(error?.routingStatus)?error.routingStatus:null;
+        const temporary=retryableRoutingError(error);
+        console.warn("NAVE routing quote deferred",status??(temporary?"temporary":"invalid_result"));
+        const card=confirmationCard(req,phase,point);
+        const code=card.buttons[0].id.slice("nave_point_yes_".length).slice(0,10).toUpperCase();
+        const correct=card.buttons[1];
+        if(status===422) return {...card,location:null,
+          text:"Seu embarque está salvo. Confira o endereço do destino ou diga o nome de uma entrada próxima. Toque em *Corrigir* ou escreva *CORRIGIR "+code+"*. Nenhuma tarifa foi calculada.",
+          buttons:[correct]};
+        return {...card,location:null,
+          text:"Seus endereços estão salvos. Toque em *Tentar novamente* pra consultar o valor, sem preencher tudo de novo. Se preferir, escreva *CONFIRMAR "+code+"*.",
+          buttons:[{...card.buttons[0],title:"Tentar novamente"},correct]};
       }
       if(route.distance>maxPilotRouteMeters){
         return "⚠️ A rota encontrada deu "+(route.distance/1000).toFixed(1).replace(".",",")+" km, acima do limite desta consulta. Não vou calcular tarifa. Digite *REINICIAR* para conferir o embarque e o destino.";

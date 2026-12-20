@@ -71,3 +71,22 @@ test("a previously sent pin can be labelled in writing without replacing coordin
  assert.match(await send(btn(first.buttons[0].id)),/mais recente/);
  assert.match(await send(btn(fixed.buttons[0].id)),/Embarque confirmado/);
 });
+test("warm, retry and reissue a usable button without losing either address",async()=>{
+ const db=fakeDb();let calls=0, warmed=0, ok=false;
+ const s=createPassengerFlow(db,{warm:()=>warmed++,routeFor:async()=>{calls++; if(!ok)throw Object.assign(new Error(),{name:"TimeoutError"});return {distance:2600,duration:360};}});
+ const send=m=>s("retry-fixture",m);
+ await send(txt("COTAR"));
+ const first=await send(pick);
+ await send(btn(first.buttons[0].id));
+ assert.equal(warmed,2);
+ const place=await send(txt("Rodoviária de Toledo"));
+ const retry=await send(btn(place.buttons[0].id));
+ assert.equal(calls,2);
+ assert.match(retry.text,/endereços estão salvos/);
+ assert.equal(retry.buttons[0].title,"Tentar novamente");
+ assert.equal(retry.buttons[0].id,place.buttons[0].id);
+ assert.equal(db.tables.nave_wa_ride_requests[0].fare_quote_cents,undefined);
+ ok=true;
+ assert.match(await send(btn(retry.buttons[0].id)),/Primeira Classe/);
+ assert.equal(calls,3);
+});
