@@ -24,6 +24,15 @@ function point(input){
   const known=publicPoints.find(([a])=>a.test(q));
   if(known)return {label:known[1]};
   if(!q||q.length>120||!/^[\p{L}\d\s.,º°'-]+$/u.test(q))return {};
+  // A trailing extra numeric token could be a pasted amount or another number.
+  // Offer only a verified street/number, without accepting it on the passenger's behalf.
+  const extraNumber=streetPrefix.test(q)&&q.match(/^(.+?\s+\d{1,6}[a-z]?)\s+\d{1,6}(?:[.,]\d{1,6})?$/iu);
+  if(extraNumber){
+    const proposed=catalog.search(extraNumber[1]);
+    if(proposed.kind==="point"&&proposed.point?.label&&proposed.point?.num)
+      return {candidate:proposed.point.label,detail:"Veio um número extra na mensagem. É "+proposed.point.label+" mesmo?"};
+    return {detail:"Veio mais de um número. Qual é o número do imóvel e o bairro?"};
+  }
   const split=streetParts(q);
   if(!split){
     const result=catalog.search(q);
@@ -46,7 +55,7 @@ function point(input){
   }
   return {detail:"Não achei esse número com segurança. Me diz o bairro certo, sem precisar repetir a rua."};
 }
-const lead=/^(?:nave[,!\s]+)?(?:(?:quero|queria|preciso) ir\s+|(?:me leva|vou)(?:\s+(?:l[aá]|ali))?\s+)?(?:pra|pro|para|até|na|no|ao|à)\s+/iu;
+const lead=/^(?:nave[,!\s]+)?(?:(?:quero|queria|preciso) ir\s+|(?:me leva|vou|vamos)(?:\s+(?:l[aá]|ali))?\s+)?(?:pra|pro|para|até|na|no|ao|à)\s+/iu;
 const origin=/^(?:(?:me pega|pode me pegar|estou|tô|to)\s+(?:na|no|em)|embarque\s*:|saindo\s+(?:da|do|de))\s*/iu;
 function summary(s){
   return "Embarque: "+s.pickup+"\nDestino: "+s.destination;

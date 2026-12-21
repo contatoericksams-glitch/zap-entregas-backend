@@ -224,3 +224,16 @@ test("Google numbered results retain the option for a separate written-address c
    assert.equal(calls,1,reply);
  }
 });
+test("Vamos pra with an extra number asks for written confirmation and preserves pickup",()=>{
+ const {contextual}=require("./contextual-preview");
+ const s={phase:"intake",hint:{},brandFlow:true};
+ contextual(s,"Me pega no Max");
+ const address="Rua Barão do Rio Branco 2526";
+ const offer=contextual(s,"Vamos pra "+address+" 55.55");
+ assert.match(offer,/Veio um número extra[\s\S]*2526[\s\S]*Embarque mantido: Max/);
+ assert.doesNotMatch(offer,/55\.55|R\$/);
+ assert.equal(s.destination,null);
+ assert.match(contextual(s,"É esse mesmo"),/Embarque: Max[\s\S]*Destino: .*2526/);
+ assert.equal(s.phase,"intake");
+ assert.match(contextual(s,"Certinho"),/R\$ 14,00/);
+});
