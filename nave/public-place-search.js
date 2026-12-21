@@ -82,10 +82,54 @@ function parsePlaces(payload,query){
   const streetNames=new Set(streets.map(p=>fold(p.street)));
   return dedup.length===1?dedup[0]:dedup.length?{options:dedup.slice(0,2)}:streetNames.size===1?{streetOnly:streets[0]}:null;
 }
+function streetPrefixQuery(hint){
+  if(typeof hint!=="string"||hint.length>85||!/^[\p{L}\s.,'-]+$/u.test(hint))return null;
+  const value=fold(hint);
+  if(!street.test(value)||privateWords.test(value)||outsideArea.test(value.replace(/[,.-]/g," ").replace(/\s+/g," ")))return null;
+  const area=value.match(/(?:,?\s+)(ouro verde(?: do oeste)?|novo sobradinho|toledo)(?:\s*[,/-]?\s*pr)?$/);
+  const prefix=streetName(area?value.slice(0,area.index):value);
+  if(prefix.length<4)return null;
+  const city=area?.[1].startsWith("ouro verde")?"Ouro Verde do Oeste":cityNames[area?.[1]]??"Toledo";
+  return {prefix,city};
+}
+function parseStreetSuggestions(payload,query){
+  const out=[];
+  const area=fold(query.city);
+  for(const entry of Array.isArray(payload?.suggestions)?payload.suggestions.slice(0,5):[]){
+    const item=entry?.placePrediction;
+    if(!item?.types?.includes("route"))continue;
+    const name=clean(item.structuredFormat?.mainText?.text);
+    const context=clean(item.structuredFormat?.secondaryText?.text);
+    const local=fold(context).split(",").some(x=>x.trim().replace(/\s*-\s*pr.*$/,"")===area);
+    if(!street.test(fold(name))||!streetName(name).startsWith(query.prefix)||!local||!/\b(?:pr|parana)\b/.test(fold(context)))continue;
+    const source=googleLink({id:item.placeId});
+    if(!source)continue;
+    const option={name,city:query.city,label:name+" · "+context,source};
+    if(!out.some(p=>p.label===option.label))out.push(option);
+  }
+  return out.slice(0,3);
+}
 function publicPlaceSearch({key,fetcher=globalThis.fetch,logger=console,now=Date.now,limit=2,timeoutMs=5000}){
   let used=0;
   const attempted=new Set();
   return async (hint, deadline, opts={})=>{
+    const partial=opts.complete&&streetPrefixQuery(hint);
+    if(partial){
+      const id="autocomplete|"+partial.prefix+"|"+partial.city;
+      if(!key||now()>=deadline||used>=limit||attempted.has(id))return null;
+      attempted.add(id);used++;
+      try{
+        const resp=await fetcher("https://places.googleapis.com/v1/places:autocomplete",{
+          method:"POST",redirect:"error",signal:AbortSignal.timeout(timeoutMs),
+          headers:{"X-Goog-Api-Key":key,"X-Goog-FieldMask":"suggestions.placePrediction.placeId,suggestions.placePrediction.structuredFormat,suggestions.placePrediction.types","Content-Type":"application/json"},
+          body:JSON.stringify({input:partial.prefix,languageCode:"pt-BR",regionCode:"br",includedRegionCodes:["br"],includeQueryPredictions:false,locationRestriction:{rectangle:{low:{latitude:-25.1,longitude:-54.5},high:{latitude:-24.3,longitude:-53.25}}}})
+        });
+        if(!resp.ok){logger.warn("NAVE Google autocomplete provider status "+([400,401,403,429,500,502,503].includes(resp.status)?resp.status:"other"));return null;}
+        const options=parseStreetSuggestions(await resp.json(),partial);
+        logger.info?.(options.length?"NAVE Google autocomplete returned streets":"NAVE Google autocomplete no local street");
+        return options.length&&now()<deadline?{streetOptions:options}:null;
+      }catch{logger.warn("NAVE Google autocomplete unavailable");return null;}
+    }
     const query=(opts.address&&addressQuery(hint))||publicQuery(hint,opts.allowName);
     if(!query||!key||now()>=deadline||used>=limit)return null;
     const id=[query.name,query.district,query.city].join("|");
@@ -105,4 +149,4 @@ function publicPlaceSearch({key,fetcher=globalThis.fetch,logger=console,now=Date
     }catch{logger.warn("NAVE Google Places unavailable");return null;}
   };
 }
-module.exports={publicQuery,addressQuery,parsePlaces,publicPlaceSearch};
+module.exports={publicQuery,addressQuery,parsePlaces,publicPlaceSearch,streetPrefixQuery,parseStreetSuggestions};

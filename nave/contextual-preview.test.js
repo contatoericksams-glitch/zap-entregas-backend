@@ -285,3 +285,27 @@ test("Google address tolerates avenue versus street and a missing number is not 
  assert.match(text,/não confirmei o nº 233[\s\S]*Embarque mantido/);
  assert.equal(s.destination,undefined);
 });
+test("A partial street gets numbered Google suggestions, then independently confirms the street number", async()=>{
+ const now=Date.UTC(2026,11,21,1);
+ const calls=[],out=[];
+ const prediction=(main,context,placeId)=>({placePrediction:{types:["route"],placeId,structuredFormat:{mainText:{text:main},secondaryText:{text:context}}}});
+ const handle=createFullAiPilot({now:()=>now,env:{NAVE_FULL_AI_TEST:"true",NAVE_AI_CONTEXTUAL_PREVIEW:"true",NAVE_GOOGLE_PLACES_FIRST:"true",NAVE_GOOGLE_PLACES_AUTOCOMPLETE:"true",NAVE_AI_CONTEXTUAL_PIX_DEMO:"true",NAVE_GOOGLE_PLACES_API_KEY:"synthetic-key",NAVE_AI_TEST_WA_ID:owner,NAVE_AI_TEST_EXPIRES_AT:new Date(now+60000).toISOString(),OPENAI_API_KEY:"synthetic"},logger:{info(){},warn(){}},fetcher:async(url,{body})=>{
+   calls.push({url,query:JSON.parse(body)});
+   if(url.endsWith("places:autocomplete"))return {ok:true,json:async()=>({suggestions:[prediction("Rua Bosque Fictício","Cascavel - PR, Brasil","no-other-city"),prediction("Rua Bosque Fictício","Toledo - PR, Brasil","confirmed-fixture")]})};
+   return {ok:true,json:async()=>({places:[{id:"confirmed-fixture",addressComponents:[{longText:"Bosque Fictício",types:["route"]},{longText:"510",types:["street_number"]}],formattedAddress:"Rua Bosque Fictício, 510, Toledo - PR, Brasil"}]})};
+ }});
+ const run=(id,body)=>handle("+"+owner,{id,type:"text",text:{body}},async msg=>out.push(msg));
+ await run("a","Rua Bosque Fic");
+ assert.equal(calls.length,1);
+ assert.match(calls[0].url,/places:autocomplete$/);
+ assert.match(out.at(-1),/Google Maps:[\s\S]*1\. Rua Bosque Fictício/);
+ assert.doesNotMatch(out.at(-1),/Cascavel|R\$/);
+ await run("b","1");
+ assert.match(out.at(-1),/Qual é o número/);
+ assert.equal(calls.length,1);
+ await run("c","510");
+ assert.equal(calls.length,2);
+ assert.match(calls[1].url,/places:searchText$/);
+ assert.match(out.at(-1),/510[^\n]+É aí que te pego/);
+ assert.doesNotMatch(out.at(-1),/R\$/);
+});

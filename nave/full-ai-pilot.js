@@ -173,6 +173,7 @@ function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.no
   const natural=preview&&env.NAVE_AI_CONTEXTUAL_MODEL==="true"?require("./natural-turn"):null;
   const brandFlow=preview&&env.NAVE_AI_CONTEXTUAL_PIX_DEMO==="true";
   const googleFirst=env.NAVE_GOOGLE_PLACES_FIRST==="true";
+  const googleAutocomplete=env.NAVE_GOOGLE_PLACES_AUTOCOMPLETE==="true";
   const online=preview&&env.NAVE_GOOGLE_PLACES_API_KEY?require("./public-place-search").publicPlaceSearch({key:env.NAVE_GOOGLE_PLACES_API_KEY,fetcher,now,logger,limit:googleFirst?8:2}):null;
   let previous=null;
   let session=null,queue=Promise.resolve(),calls=0,released=false;
@@ -261,7 +262,7 @@ function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.no
       if(online&&valid&&draft.phase==="intake"&&googleFirst){
         const hits=[];
         for(const [role,{value,allowName}] of Object.entries(draft.lookupInputs)){
-          const place=await online(value,fixedDeadline,{address:true,allowName});
+          const place=await online(value,fixedDeadline,{address:true,allowName,complete:googleAutocomplete});
           if(now()>=fixedDeadline)return null;
           if(place)hits.push({role,place,value});
         }

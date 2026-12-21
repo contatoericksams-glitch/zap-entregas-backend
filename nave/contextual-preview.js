@@ -93,11 +93,17 @@ function takePublicOption(s,t,body,hi){
   s.publicOptions=null;
   const {role,hint,options}=pending;
   if(s.phase!=="intake"||s.ask!==role||s.hint[role]!==hint||s[role]||/[?]/.test(body))return null;
-  const ordinal=t.match(/^(?:(?:a |o )?opcao\s*)?([12])(?:[ºª])?$/)?.[1]
-    ??(/^(?:(?:a|o) )?(?:primeir[ao])$/.test(t)?"1":/^(?:(?:a|o) )?(?:segund[ao])$/.test(t)?"2":null);
+  const ordinal=t.match(/^(?:(?:a |o )?opcao\s*)?([123])(?:[ºª])?$/)?.[1]
+    ??(/^(?:(?:a|o) )?(?:primeir[ao])$/.test(t)?"1":/^(?:(?:a|o) )?(?:segund[ao])$/.test(t)?"2":/^(?:(?:a|o) )?(?:terceir[ao])$/.test(t)?"3":null);
   const named=options.filter(p=>fold(clean(p.name))===fold(clean(t)));
   const place=ordinal?options[Number(ordinal)-1]:named.length===1?named[0]:null;
-  return place?hi+offerPublicPlace(s,role,place):null;
+  if(!place)return null;
+  if(pending.street){
+    s.hint[role]=place.name+", "+place.city;
+    s.alternates[role]=null;
+    return hi+place.name+", "+place.city+". Qual é o número?";
+  }
+  return hi+offerPublicPlace(s,role,place);
 }
 function contextual(s,raw){
   let body=raw.trim();
@@ -224,8 +230,15 @@ function offerPublicPlace(s,role,place){
 }
 function preferGooglePlaces(s,items){
   if(!items.length)return null;
-  const chosen=items.filter(({role,place})=>!place.streetOnly&&place.label!==s[role==="pickup"?"destination":"pickup"]);
+  const chosen=items.filter(({role,place})=>!place.streetOnly&&!place.streetOptions&&place.label!==s[role==="pickup"?"destination":"pickup"]);
   if(!chosen.length){
+    const suggestion=items.find(({role,place})=>!s[role]&&place.streetOptions&&s.ask===role);
+    if(suggestion){
+      const {role,place,value}=suggestion;
+      const options=place.streetOptions;
+      s.publicOptions={role,hint:s.hint[role]??value,options,street:true};
+      return "Sugestões do Google Maps:\n"+options.map((p,i)=>(i+1)+". "+p.label+"\n"+p.source).join("\n")+"\nQual é a rua? Pode responder pelo número da opção.";
+    }
     const partial=items.find(({role,place})=>!s[role]&&place.streetOnly&&s.ask===role);
     if(!partial)return null;
     const {street,city,number}=partial.place.streetOnly;
