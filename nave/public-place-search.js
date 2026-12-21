@@ -8,7 +8,21 @@ const cityNames={"toledo":"Toledo","ouro verde do oeste":"Ouro Verde do Oeste","
 const outsideArea=/\s+(?:cascavel|marechal candido rondon|assis chateaubriand|foz do iguacu|medianeira|santa tereza do oeste|sao pedro do iguacu|sao jose das palmeiras|santa helena|nova santa rosa|maripa|palotina|tupassi|corbelia|cafelandia|braganey|guaraniacu|lindoeste|catanduvas|curitiba|londrina|maringa)(?:\s+pr)?$/;
 const ordinary=new Set("a as o os de do da das dos e em no na pra pro minha meu sua seu aqui la perto algum alguma esse essa um uma uma loja centro bairro qual onde fica diga pode igreja farmacia hospital mercado escola colegio".split(" "));
 
-function publicQuery(hint){
+const street=/^(?:rua|r\.?|avenida|av\.?|travessa|tv\.?|alameda|estrada|rodovia)\s+/;
+const streetName=s=>fold(s).replace(street,"").replace(/[^a-z0-9 ]/g," ").replace(/\s+/g," ").trim();
+const privateWords=/\b(?:apto|apartamento|bloco|cpf|rg|telefone|whatsapp|senha|pix|minha|meu|arroba|residencia|ignore|instrucoes)\b/;
+function addressQuery(hint){
+  if(typeof hint!=="string"||hint.length>100||!/^[\p{L}\d\s.,º°'-]+$/u.test(hint))return null;
+  const value=fold(hint);
+  if(!street.test(value)||privateWords.test(value)||outsideArea.test(value.replace(/[,.-]/g," ").replace(/\s+/g," ")))return null;
+  const area=value.match(/(?:,?\s+)(ouro verde(?: do oeste)?|novo sobradinho|toledo)(?:\s*[,/-]?\s*pr)?$/);
+  const rest=area?value.slice(0,area.index).trim():value;
+  const m=rest.match(/^(.+?)[ ,]+(?:n[º°.]?\s*)?(\d{1,6}[a-z]?)(?:[ ,]+([a-z][a-z .'-]{1,40}))?$/);
+  if(!m||!streetName(m[1])||/\d/.test(m[1].replace(/^rodovia\s+(?:br|pr)[ -]?\d+\b/,"")))return null;
+  const city=area?.[1].startsWith("ouro verde")?"Ouro Verde do Oeste":cityNames[area?.[1]]??"Toledo";
+  return {name:m[1]+" "+m[2],road:streetName(m[1]),number:m[2],district:m[3]?.replace(/^bairro\s+/,"").trim()??"",city};
+}
+function publicQuery(hint, allowName=false){
   if(typeof hint!=="string"||hint.length>85||!
     /^[\p{L}\d\s.'-]+$/u.test(hint))return null;
   let name=fold(hint).replace(/[.']+$/g,"");
@@ -16,9 +30,9 @@ function publicQuery(hint){
   const area=name.match(/\s+(ouro verde(?: do oeste)?|novo sobradinho|toledo)(?:\s+pr)?$/);
   if(area)name=name.slice(0,area.index).trim();
   const city=area?.[1].startsWith("ouro verde")?"Ouro Verde do Oeste":cityNames[area?.[1]]??"Toledo";
-  if(!categories.test(name)||/\b(?:rua|avenida|rodovia|travessa|quadra|lote|apto|minha|meu|cpf|rg|telefone|whatsapp|endereco|pino|residencia|arroba|senha|pix|casa|junto|busca|encontre|ignore|instrucoes)\b/.test(name))return null;
+  if((!categories.test(name)&&(!allowName||!/[a-z]{3,}/.test(name)||/^(?:oi|ola|bom|boa|valeu|ok|sim|certo|beleza|obrigad[oa]|nao|isso|certinho|exatamente|quanto|onde|como|qual|manda|tudo|confirmo|preciso|quero|corrida)\b/.test(name)))||/\b(?:rua|avenida|rodovia|travessa|quadra|lote|apto|minha|meu|cpf|rg|telefone|whatsapp|endereco|pino|residencia|arroba|senha|pix|casa|junto|busca|encontre|ignore|instrucoes)\b/.test(name))return null;
   const words=name.split(" ");
-  if(words.length>8||!words.slice(1).some(w=>!ordinary.has(w)&&/[a-z]{2,}/.test(w))||/\d{3,}/.test(name))return null;
+  if(words.length>(allowName?6:8)||!(categories.test(name)?words.slice(1):words).some(w=>!ordinary.has(w)&&/[a-z]{2,}/.test(w))||/\d{3,}/.test(name))return null;
   return {name,city};
 }
 const fields="places.id,places.displayName,places.formattedAddress,places.googleMapsUri,places.addressComponents,places.businessStatus";
@@ -33,21 +47,28 @@ function googleLink(place){
 }
 function parsePlaces(payload,query){
   const area=fold(query.city);
-  const wordz=query.name.split(" ").slice(1).filter(w=>!ordinary.has(w)&&w.length>1);
+  const wordz=(categories.test(query.name)?query.name.split(" ").slice(1):query.name.split(" ")).filter(w=>!ordinary.has(w)&&w.length>1);
   const found=[];
   for(const place of Array.isArray(payload?.places)?payload.places.slice(0,3):[]){
     const name=clean(place.displayName?.text), address=clean(place.formattedAddress);
-    const locality=(Array.isArray(place.addressComponents)?place.addressComponents:[]).filter(x=>x.types?.some(t=>["locality","administrative_area_level_2","sublocality","sublocality_level_1"].includes(t))).map(x=>typeof x.longText==="string"?fold(x.longText):"");
+    const components=Array.isArray(place.addressComponents)?place.addressComponents:[];
+    const component=type=>components.find(x=>x.types?.includes(type))?.longText;
+    const locality=components.filter(x=>x.types?.some(t=>["locality","administrative_area_level_2","sublocality","sublocality_level_1"].includes(t))).map(x=>typeof x.longText==="string"?fold(x.longText):"");
     const formatted=fold(address);
     const cityInAddress=formatted.split(",").some(x=>x.trim().replace(/\s*-\s*pr.*$/,"")===area);
     const isCovered=locality.includes(area)||cityInAddress;
     if(!isCovered||!/(?:\bparana\b|\bpr\b)/.test(formatted)||place.businessStatus==="CLOSED_PERMANENTLY"||
-       !name||name.length>90||!address||address.length>165)continue;
+       (!query.road&&!name)||name.length>90||!address||address.length>165)continue;
     const candidateName=fold(name).split(/[^a-z0-9]+/);
-    if(!wordz.length||!wordz.every(w=>candidateName.includes(w)))continue;
+    if(query.road){
+      const road=component("route"), number=component("street_number");
+      const district=component("sublocality_level_1")??component("sublocality")??component("neighborhood");
+      if(typeof road!=="string"||typeof number!=="string"||streetName(road)!==query.road||fold(number)!==query.number)continue;
+      if(query.district&&(typeof district!=="string"||fold(district)!==query.district))continue;
+    }else if(!wordz.length||!wordz.every(w=>candidateName.includes(w)))continue;
     const source=googleLink(place);
     if(!source)continue;
-    found.push({name,address,label:name+" · "+address,source});
+    found.push({name:query.road?address:name,address,label:query.road?address:name+" · "+address,source});
   }
   const dedup=[...new Map(found.map(p=>[fold(p.name)+"|"+fold(p.address),p])).values()];
   return dedup.length===1?dedup[0]:dedup.length?{options:dedup.slice(0,2)}:null;
@@ -55,23 +76,23 @@ function parsePlaces(payload,query){
 function publicPlaceSearch({key,fetcher=globalThis.fetch,logger=console,now=Date.now,limit=2,timeoutMs=5000}){
   let used=0;
   const attempted=new Set();
-  return async (hint, deadline)=>{
-    const query=publicQuery(hint);
+  return async (hint, deadline, opts={})=>{
+    const query=(opts.address&&addressQuery(hint))||publicQuery(hint,opts.allowName);
     if(!query||!key||now()>=deadline||used>=limit)return null;
-    const id=query.name+"|"+query.city;
+    const id=[query.name,query.district,query.city].join("|");
     if(attempted.has(id))return null;
     attempted.add(id);used++;
     try{
       const resp=await fetcher(endpoint,{method:"POST",redirect:"error",signal:AbortSignal.timeout(timeoutMs),
         headers:{"X-Goog-Api-Key":key,"X-Goog-FieldMask":fields,"Content-Type":"application/json"},
-        body:JSON.stringify({textQuery:query.name+" em "+query.city+", Paraná, Brasil",languageCode:"pt-BR",regionCode:"BR",pageSize:3})
+        body:JSON.stringify({textQuery:query.name+(query.district?", "+query.district:"")+" em "+query.city+", Paraná, Brasil",languageCode:"pt-BR",regionCode:"BR",pageSize:3})
       });
       if(!resp.ok){logger.warn("NAVE Google Places provider status "+([400,401,403,429,500,502,503].includes(resp.status)?resp.status:"other"));return null;}
       const result=parsePlaces(await resp.json(),query);
-      if(result)logger.info?.("NAVE Google Places located public candidate");
+      if(result)logger.info?.(query.road?"NAVE Google Places located numbered address":"NAVE Google Places located public candidate");
       else logger.warn("NAVE Google Places no local candidate");
       return now()<deadline?result:null;
     }catch{logger.warn("NAVE Google Places unavailable");return null;}
   };
 }
-module.exports={publicQuery,parsePlaces,publicPlaceSearch};
+module.exports={publicQuery,addressQuery,parsePlaces,publicPlaceSearch};

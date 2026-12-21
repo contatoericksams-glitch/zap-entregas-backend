@@ -172,7 +172,8 @@ function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.no
   const preview=previewModule?.contextual;
   const natural=preview&&env.NAVE_AI_CONTEXTUAL_MODEL==="true"?require("./natural-turn"):null;
   const brandFlow=preview&&env.NAVE_AI_CONTEXTUAL_PIX_DEMO==="true";
-  const online=preview&&env.NAVE_GOOGLE_PLACES_API_KEY?require("./public-place-search").publicPlaceSearch({key:env.NAVE_GOOGLE_PLACES_API_KEY,fetcher,now,logger}):null;
+  const googleFirst=env.NAVE_GOOGLE_PLACES_FIRST==="true";
+  const online=preview&&env.NAVE_GOOGLE_PLACES_API_KEY?require("./public-place-search").publicPlaceSearch({key:env.NAVE_GOOGLE_PLACES_API_KEY,fetcher,now,logger,limit:googleFirst?8:2}):null;
   let previous=null;
   let session=null,queue=Promise.resolve(),calls=0,released=false;
   const seen=new Map();
@@ -240,7 +241,7 @@ function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.no
       const valid=raw.length>0&&raw.length<=240&&!/[<>]/.test(raw);
       const spoken=valid?await talk(raw,session):null;
       if(now()>=fixedDeadline)return null;
-      let draft={...session,hint:{...session.hint},alternates:{...session.alternates}};
+      let draft={...session,lookupInputs:{},hint:{...session.hint},alternates:{...session.alternates}};
       let text=message.type==="location"?previewModule.pickupPin(draft,message.location):valid?preview(draft,raw):"Em qual endereço você está? Se for mais fácil, manda sua localização.";
       const untouched=draft.phase===session.phase&&draft.pickup===session.pickup&&draft.destination===session.destination&&draft.publicOptions===session.publicOptions;
       const safe=!/[?]/.test(raw)&&!/\b(?:nao|talvez|sera|se|mas)\b/.test(normalize(raw));
@@ -255,9 +256,17 @@ function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.no
         else if(session.phase==="quote"&&spoken.action==="request_driver"&&/\b(?:chama|chame|chamar|manda|mandar|pode|solicita)\b/.test(m))normalized="pode chamar";
         else if(["intake","quote"].includes(session.phase)&&spoken.action==="edit_pickup"&&/\b(?:corrige|corrigir|muda|troca|ajusta)\b/.test(m))normalized="corrigir embarque";
         else if(["intake","quote"].includes(session.phase)&&spoken.action==="edit_destination"&&/\b(?:corrige|corrigir|muda|troca|ajusta)\b/.test(m))normalized="corrigir destino";
-        if(normalized){draft={...session,hint:{...session.hint},alternates:{...session.alternates}};text=preview(draft,normalized);}
+        if(normalized){draft={...session,lookupInputs:{},hint:{...session.hint},alternates:{...session.alternates}};text=preview(draft,normalized);}
       }
-      if(online&&valid&&draft.phase==="intake"){
+      if(online&&valid&&draft.phase==="intake"&&googleFirst){
+        const hits=[];
+        for(const [role,{value,allowName}] of Object.entries(draft.lookupInputs)){
+          const place=await online(value,fixedDeadline,{address:true,allowName});
+          if(now()>=fixedDeadline)return null;
+          if(place)hits.push({role,place,value});
+        }
+        text=previewModule.preferGooglePlaces(draft,hits)??text;
+      }else if(online&&valid&&draft.phase==="intake"){
         const role=draft.ask;
         if(role&&!draft[role]&&draft.hint[role]&&!draft.alternates?.[role]&&draft.hint[role]!==session.hint[role]){
           const place=await online(draft.hint[role],fixedDeadline);

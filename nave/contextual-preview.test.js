@@ -237,3 +237,36 @@ test("Vamos pra with an extra number asks for written confirmation and preserves
  assert.equal(s.phase,"intake");
  assert.match(contextual(s,"Certinho"),/R\$ 14,00/);
 });
+test("Google first checks both a locally known place and a written street number, then waits for confirmation",async()=>{
+ const now=Date.UTC(2026,11,21,1);
+ const calls=[],out=[];
+ const handle=createFullAiPilot({now:()=>now,env:{NAVE_FULL_AI_TEST:"true",NAVE_AI_CONTEXTUAL_PREVIEW:"true",NAVE_GOOGLE_PLACES_FIRST:"true",NAVE_GOOGLE_PLACES_API_KEY:"synthetic-key",NAVE_AI_TEST_WA_ID:owner,NAVE_AI_TEST_EXPIRES_AT:new Date(now+60000).toISOString(),OPENAI_API_KEY:"synthetic"},logger:{info(){},warn(){}},fetcher:async(url,{body})=>{
+   calls.push({url,query:JSON.parse(body).textQuery});
+   const address=calls.length===1;
+   return {ok:true,json:async()=>({places:[address?
+       {id:"synthetic-address",displayName:{text:"Endereço 2526"},addressComponents:[{types:["route"],longText:"Rua Barão do Rio Branco"},{types:["street_number"],longText:"2526"},{types:["locality"],longText:"Toledo"}],formattedAddress:"Rua Barão do Rio Branco, 2526, Toledo - PR, Brasil"}:
+       {id:"synthetic-max",displayName:{text:"Max Atacadista"},formattedAddress:"Avenida Exemplo, 4022, Toledo - PR, Brasil"}
+   ]})};
+ }});
+ const run=(id,body)=>handle("+"+owner,{id,type:"text",text:{body}},async msg=>out.push(msg));
+ await run("a","Boa tarde");
+ await run("b","Me pega na Rua Barão do Rio Branco 2526 e me leva pro Max");
+ assert.deepEqual(calls.map(c=>c.query),["rua barao do rio branco 2526 em Toledo, Paraná, Brasil","max em Toledo, Paraná, Brasil"]);
+ assert.ok(calls.every(c=>c.url==="https://places.googleapis.com/v1/places:searchText"));
+ assert.match(out.at(-1),/Embarque: Rua Barão do Rio Branco, 2526[^\n]+\nDestino: Max Atacadista · Avenida Exemplo[\s\S]*Google Maps \(embarque\)[\s\S]*Google Maps \(destino\)/);
+ assert.doesNotMatch(out.at(-1),/R\$/);
+ await run("c","Certinho");
+ assert.match(out.at(-1),/R\$ 14,00/);
+ assert.equal(calls.length,2);
+});
+test("Google numbered address requires exact street and number in the requested city",()=>{
+ const {addressQuery,parsePlaces}=require("./public-place-search");
+ for(const input of ["Rua Exemplo 123 55.55","Rua Exemplo","Rua Exemplo 123 apartamento 4","Rua Exemplo 123 Cascavel"])assert.equal(addressQuery(input),null,input);
+ const query=addressQuery("Rua Exemplo 123");
+ assert.equal(query.number,"123");
+ const row={id:"address-fixture",displayName:{text:"Casa não necessária na resposta"},formattedAddress:"R. Exemplo, 123, Toledo - PR, Brasil",addressComponents:[{types:["route"],longText:"R. Exemplo"},{types:["street_number"],longText:"123"}]};
+ assert.match(parsePlaces({places:[row]},query).label,/^R\. Exemplo, 123/);
+ assert.equal(parsePlaces({places:[{...row,addressComponents:row.addressComponents.slice(0,1)}]},query),null);
+ assert.equal(parsePlaces({places:[{...row,addressComponents:[row.addressComponents[0],{types:["street_number"],longText:"125"}]}]},query),null);
+ assert.equal(parsePlaces({places:[{...row,formattedAddress:row.formattedAddress.replace("Toledo","Cascavel")}]},query),null);
+});

@@ -60,11 +60,12 @@ const origin=/^(?:(?:me pega|pode me pegar|estou|tô|to)\s+(?:na|no|em)|embarque
 function summary(s){
   return "Embarque: "+s.pickup+"\nDestino: "+s.destination;
 }
-function write(s, updates, hello=""){
+function write(s, updates, hello="",explicit=false){
   let issue="";
   s.alternates??={};
   for(const [key,value] of Object.entries(updates)){
     const found=point(value);
+    (s.lookupInputs??={})[key]={value,allowName:explicit||Boolean(found.label&&!streetPrefix.test(clean(value)))};
     s[key]=found.label??null;
     if(key==="pickup")s.pickupPin=null;
     s.hint[key]=found.label?null:value;
@@ -138,20 +139,20 @@ function contextual(s,raw){
   const reverse=body.match(/^(?:quero|queria|preciso) ir\s+(?:pra|pro|para|a|ao|até)\s+(.+?),?\s+saindo\s+(?:da|do|de)\s+(.+)$/iu);
   const pair=directional??mixed??unpunctuated??(reverse?[null,reverse[2],reverse[1]]:null)??body.match(/^(?:(?:quero|queria|preciso) (?:ir|sair)\s+|(?:vou|saindo)\s+)?(?:da|do|de)\s+(.+?)\s+(?:pra|pro|para|até|ate)\s+(.+)$/iu)
     ??body.match(/^embarque\s*:\s*(.+?)\s*[,;\n]?\s+destino\s*:\s*(.+)$/isu);
-  if(pair&&!/\b(?:nao quero|acho que|talvez)\b/.test(t)){s.phase="intake";return write(s,{pickup:pair[1],destination:pair[2]},hi);}
+  if(pair&&!/\b(?:nao quero|acho que|talvez)\b/.test(t)){s.phase="intake";return write(s,{pickup:pair[1],destination:pair[2]},hi,true);}
   const edit=body.match(/^(?:na verdade[,\s]+)?(?:corrig(?:e|ir|indo)|troca(?:r)?|muda(?:r)?)\s+(?:s[oó]\s+)?(?:o\s+)?(embarque|origem|destino)(?:\s*(?::|para|pra|é)\s*(.*))?$/iu);
   if(edit){
     const key=edit[1].toLowerCase()==="destino"?"destination":"pickup";
     s.phase="intake";
-    if(edit[2])return write(s,{[key]:edit[2]},hi);
+    if(edit[2])return write(s,{[key]:edit[2]},hi,true);
     s[key]=null;if(key==="pickup")s.pickupPin=null;s.hint[key]=null;if(s.alternates)s.alternates[key]=null;s.ask=key;
     return hi+(key==="pickup"?"Onde te pego então?":"Qual é o destino certo?")+" Mantive "+(key==="pickup"?(s.destination?"o destino.":"o restante."):(s.pickup?"o embarque.":"o restante."));
   }
   if(/^(?:(?:na verdade)[,\s]+)?(?:troca(?:r)?|muda(?:r)?|corrige|corrigir)\b/.test(t))return hi+"Você quer mudar o embarque ou o destino?";
   const changed=body.match(/^na verdade[,:\s]+(.+)$/iu)?.[1]??body;
   const leadText=changed.replace(/^(?:isso(?: mesmo)?|certinho|sim)[,;]\s*/iu,"");
-  if(origin.test(changed)){s.phase="intake";return write(s,{pickup:changed.replace(origin,"")},hi);}
-  if(lead.test(leadText)||/^destino\s*:/iu.test(leadText)){s.phase="intake";return write(s,{destination:leadText.replace(lead,"").replace(/^destino\s*:\s*/iu,"")},hi);}
+  if(origin.test(changed)){s.phase="intake";return write(s,{pickup:changed.replace(origin,"")},hi,true);}
+  if(lead.test(leadText)||/^destino\s*:/iu.test(leadText)){s.phase="intake";return write(s,{destination:leadText.replace(lead,"").replace(/^destino\s*:\s*/iu,"")},hi,true);}
   if(s.phase==="quote"){
     if(s.brandFlow&&/\b(?:cartao|dinheiro|credito|debito)\b/.test(t))return hi+"Por enquanto, a NAVE só aceita Pix. Quer seguir?";
     if(/^(?:pode chamar(?: (?:um|o) motorista)?|cham(?:a|e|ar)(?: (?:um|o) motorista)?|sim(?: pode chamar)?|pode sim|manda vir|quero(?: simular)?|vamos nessa)$/.test(t)&&!body.includes("?") || s.brandFlow&&/^(?:pode ser no pix|pix|vou de pix)$/.test(t)&&!body.includes("?")){
@@ -221,4 +222,21 @@ function offerPublicPlace(s,role,place){
   const subject=role==="pickup"?"É aí que te pego?":"É esse o destino?";
   return "Achei no Google Maps: *"+place.label+"*. "+subject+"\nGoogle Maps: "+place.source;
 }
-module.exports={contextual,pickupPin,offerPublicPlace};
+function preferGooglePlaces(s,items){
+  if(!items.length)return null;
+  const chosen=items.filter(({role,place})=>place.label!==s[role==="pickup"?"destination":"pickup"]);
+  if(!chosen.length)return null;
+  if(chosen.length===2&&chosen.every(x=>!x.place.options)&&chosen[0].place.address!==chosen[1].place.address){
+    for(const {role,place} of chosen){s[role]=place.label;s.hint[role]=null;s.alternates[role]=null;}
+    s.ask=null;s.publicOptions=null;
+    return summary(s)+"\n\nTá certo assim?\n"+chosen.map(({role,place})=>"Google Maps ("+(role==="pickup"?"embarque":"destino")+"): "+place.source).join("\n");
+  }
+  const next=chosen.find(x=>x.place.options)??chosen[0];
+  const {role,place,value}=next;
+  const state={...s,hint:{...s.hint,[role]:value},alternates:{...s.alternates}};
+  state[role]=null;
+  const response=offerPublicPlace(state,role,place);
+  if(response)Object.assign(s,state);
+  return response;
+}
+module.exports={contextual,pickupPin,offerPublicPlace,preferGooglePlaces};
