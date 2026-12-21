@@ -251,7 +251,7 @@ test("Google first checks both a locally known place and a written street number
  const run=(id,body)=>handle("+"+owner,{id,type:"text",text:{body}},async msg=>out.push(msg));
  await run("a","Boa tarde");
  await run("b","Me pega na Rua Barão do Rio Branco 2526 e me leva pro Max");
- assert.deepEqual(calls.map(c=>c.query),["rua barao do rio branco 2526 em Toledo, Paraná, Brasil","max em Toledo, Paraná, Brasil"]);
+ assert.deepEqual(calls.map(c=>c.query),["barao do rio branco 2526 em Toledo, Paraná, Brasil","max em Toledo, Paraná, Brasil"]);
  assert.ok(calls.every(c=>c.url==="https://places.googleapis.com/v1/places:searchText"));
  assert.match(out.at(-1),/Embarque: Rua Barão do Rio Branco, 2526[^\n]+\nDestino: Max Atacadista · Avenida Exemplo[\s\S]*Google Maps \(embarque\)[\s\S]*Google Maps \(destino\)/);
  assert.doesNotMatch(out.at(-1),/R\$/);
@@ -266,7 +266,22 @@ test("Google numbered address requires exact street and number in the requested 
  assert.equal(query.number,"123");
  const row={id:"address-fixture",displayName:{text:"Casa não necessária na resposta"},formattedAddress:"R. Exemplo, 123, Toledo - PR, Brasil",addressComponents:[{types:["route"],longText:"R. Exemplo"},{types:["street_number"],longText:"123"}]};
  assert.match(parsePlaces({places:[row]},query).label,/^R\. Exemplo, 123/);
- assert.equal(parsePlaces({places:[{...row,addressComponents:row.addressComponents.slice(0,1)}]},query),null);
- assert.equal(parsePlaces({places:[{...row,addressComponents:[row.addressComponents[0],{types:["street_number"],longText:"125"}]}]},query),null);
+ assert.match(parsePlaces({places:[{...row,addressComponents:row.addressComponents.slice(0,1)}]},query).label,/123/);
+ assert.equal(parsePlaces({places:[{...row,addressComponents:[row.addressComponents[0],{types:["street_number"],longText:"125"}]}]},query).streetOnly.number,"123");
  assert.equal(parsePlaces({places:[{...row,formattedAddress:row.formattedAddress.replace("Toledo","Cascavel")}]},query),null);
+});
+
+test("Google address tolerates avenue versus street and a missing number is not accepted",()=>{
+ const {addressQuery,parsePlaces}=require("./public-place-search");
+ const {preferGooglePlaces}=require("./contextual-preview");
+ const q=addressQuery("Av. Nossa Senhora dos Passos 233");
+ assert.equal(q.name,"nossa senhora dos passos 233");
+ const row={id:"address-fixture",formattedAddress:"Rua Nossa Sra. dos Passos, 233 - Toledo - PR, Brasil",addressComponents:[{types:["locality"],longText:"Toledo"},{types:["route"],longText:"Rua Nossa Sra. dos Passos"},{types:["street_number"],longText:"233"}]};
+ assert.match(parsePlaces({places:[row]},q).label,/233/);
+ const inaccurate=parsePlaces({places:[{...row,formattedAddress:row.formattedAddress.replace("233","240"),addressComponents:row.addressComponents.slice(0,2)}]},q);
+ assert.equal(inaccurate.streetOnly.number,"233");
+ const s={phase:"intake",ask:"destination",pickup:"Rodoviária",hint:{destination:"unknown"}};
+ const text=preferGooglePlaces(s,[{role:"destination",place:inaccurate,value:"unknown"}]);
+ assert.match(text,/não confirmei o nº 233[\s\S]*Embarque mantido/);
+ assert.equal(s.destination,undefined);
 });

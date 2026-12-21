@@ -224,8 +224,14 @@ function offerPublicPlace(s,role,place){
 }
 function preferGooglePlaces(s,items){
   if(!items.length)return null;
-  const chosen=items.filter(({role,place})=>place.label!==s[role==="pickup"?"destination":"pickup"]);
-  if(!chosen.length)return null;
+  const chosen=items.filter(({role,place})=>!place.streetOnly&&place.label!==s[role==="pickup"?"destination":"pickup"]);
+  if(!chosen.length){
+    const partial=items.find(({role,place})=>!s[role]&&place.streetOnly&&s.ask===role);
+    if(!partial)return null;
+    const {street,city,number}=partial.place.streetOnly;
+    const other=partial.role==="pickup"?"destination":"pickup";
+    return "No Google Maps, achei "+street+" em "+city+", mas não confirmei o nº "+number+". Você tem o CEP ou um ponto de referência perto desse número?"+(s[other]?"\n"+(other==="pickup"?"Embarque":"Destino")+" mantido: "+s[other]:"");
+  }
   if(chosen.length===2&&chosen.every(x=>!x.place.options)&&chosen[0].place.address!==chosen[1].place.address){
     for(const {role,place} of chosen){s[role]=place.label;s.hint[role]=null;s.alternates[role]=null;}
     s.ask=null;s.publicOptions=null;
