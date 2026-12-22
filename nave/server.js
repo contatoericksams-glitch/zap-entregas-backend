@@ -7,6 +7,8 @@ const { createPassengerFlow,probePublicRoute } = require("./flow");
 const { createDriverPilot } = require("./driver_pilot");
 const { createFullAiPilot, aiPilotConfigured } = require("./full-ai-pilot");
 
+const { mountCommercialDriver } = require("./commercial-driver");
+const { startCommercialNotices } = require("./commercial-notices");
 const path = require("node:path");
 const app = express();
 // Páginas públicas de privacidade e exclusão de dados da NAVE.
@@ -35,6 +37,8 @@ app.use(express.json({
   verify: (req, _res, buf) => { req.rawBody = Buffer.from(buf); },
 }));
 
+mountCommercialDriver(app, supabase);
+
 const clientReady = () => Boolean(supabase && config.verifyToken && config.appSecret && config.phoneNumberId && config.accessToken);
 
 let quoteSchemaReady = process.env.NAVE_LIVE_QUOTE !== "true";
@@ -47,7 +51,7 @@ app.get("/healthz", (_req, res) => res.status(200).json({
   running: true,
   integrationReady: canReceive(),
   quoteMode: "primeira-classe-confirmed-pins", addressSuggestions:"local-2026-12", addressPinFallback:true, cnefeAddressIndex:true, destinationInput:"address-or-place", routingRetry:true, publicRouteProbe,
-  commercialRidesEnabled: false,
+  commercialRidesEnabled: canReceive() && process.env.NAVE_COMMERCIAL_DISPATCH === "true",
   aiPilotConfigured: aiPilotConfigured(process.env),
 }));
 
@@ -76,7 +80,7 @@ function userPhone(from) {
 }
 
 async function sendWhatsAppMessage(to, message) {
-  const menu = message && typeof message === "object" && (message.kind === "pilot_availability_menu" || message.kind === "pilot_offer_card" || message.kind === "pilot_point_confirmation" || message.kind === "pilot_place_options");
+  const menu = message && typeof message === "object" && (message.kind === "commercial_quote" || message.kind === "pilot_availability_menu" || message.kind === "pilot_offer_card" || message.kind === "pilot_point_confirmation" || message.kind === "pilot_place_options");
   const base = { messaging_product: "whatsapp", recipient_type: "individual", to };
   const textPayload = { ...base, type: "text", text: {
     body: menu ? message.text : String(message || ""),
@@ -128,7 +132,7 @@ async function processWebhook(payload) {
       for (const message of value.messages || []) {
         const from = userPhone(message.from);
         if (!from || !message.id) continue;
-        if (await handleFullAiPilot(from,message,reply=>sendWhatsAppMessage(message.from,reply))) continue;
+        if (process.env.NAVE_COMMERCIAL_DISPATCH !== "true" && await handleFullAiPilot(from,message,reply=>sendWhatsAppMessage(message.from,reply))) continue;
 
         const { data: contact, error: contactError } = await supabase
           .from("nave_wa_contacts").upsert(
@@ -154,8 +158,8 @@ async function processWebhook(payload) {
 
         if (message.type === "text" || message.type === "location" || message.type === "interactive") {
           const passengerButton = message.type === "interactive" &&
-            /^(?:nave_point_(?:yes|no)_[a-f0-9]{24}|nave_lugar_[a-f0-9]{14}_\d{1,5})$/.test(message.interactive?.button_reply?.id||"");
-          const pilotReply = (message.type === "text" || (message.type === "interactive" && !passengerButton))
+            /^(?:nave_point_(?:yes|no)_[a-f0-9]{24}|nave_lugar_[a-f0-9]{14}_\d{1,5}|nave_book_[0-9a-f-]{36})$/.test(message.interactive?.button_reply?.id||"");
+          const pilotReply = process.env.NAVE_COMMERCIAL_DISPATCH !== "true" && (message.type === "text" || (message.type === "interactive" && !passengerButton))
             ? await driverPilot.handleDriverMessage(from, contactId, message)
             : null;
           const reply = pilotReply || (message.type === "interactive" && !passengerButton
@@ -192,8 +196,14 @@ async function boot() {
     if (check.error) throw Error("quote_schema_not_ready");
     quoteSchemaReady = true;
   }
+  if (process.env.NAVE_COMMERCIAL_DISPATCH === "true") {
+    if (!canReceive() || process.env.NAVE_COMMERCIAL_DRIVER_ACCEPTANCE !== "true") throw Error("commercial_configuration_incomplete");
+    const readiness = await supabase.from("nave_wa_ride_requests").select("commercial_quote_until,commercial_offer_until").limit(0).abortSignal(AbortSignal.timeout(8000));
+    if (readiness.error) throw Error("commercial_schema_not_ready");
+  }
   app.listen(config.port, "0.0.0.0", () => {
     console.log("NAVE WhatsApp server ready");
+    if (canReceive() && process.env.NAVE_COMMERCIAL_DISPATCH === "true") startCommercialNotices(supabase,sendWhatsAppMessage);
     if(typeof probePublicRoute==="function") {
       void probePublicRoute().then(status=>{publicRouteProbe=status;});
     }

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="pt-BR"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#081629">
+<title>NAVE | Motorista</title>
+<link rel="manifest" href="/motorista-assets/app.webmanifest">
+<link rel="icon" href="/motorista-assets/nave-192.svg">
+<link rel="stylesheet" href="/motorista-assets/app.css">
+<script defer src="/motorista-assets/app.js"></script>
+</head><body><main>
+<header><p class="brand">NAVE <span>PRIMEIRA CLASSE</span></p><h1>Painel do motorista</h1></header>
+<p id="message" role="status" aria-live="polite"></p>
+<form id="login" class="card" method="post">
+<h2>Entrar</h2><p>Use o cadastro aprovado pela central.</p>
+<label>E-mail <input id="email" type="email" autocomplete="username" maxlength="254" required></label>
+<label>Senha <input id="password" type="password" autocomplete="current-password" required></label>
+<button id="enter" type="submit">Entrar</button>
+</form>
+<section id="panel" hidden>
+<div class="bar"><span id="driver"></span><button id="logout" class="quiet" type="button">Sair</button></div>
+<section id="active" class="card" hidden aria-labelledby="active-title">
+<h2 id="active-title">Corrida em andamento</h2><p id="ride-status"></p>
+<dl><dt>Embarque</dt><dd id="pickup"></dd><dt>Destino</dt><dd id="destination"></dd><dt>Valor</dt><dd id="fare"></dd></dl><div id="ride-action"></div>
+</section>
+<section class="card" aria-labelledby="offers-title">
+<div class="bar"><h2 id="offers-title">Ofertas de corrida</h2><button id="refresh" class="quiet" type="button">Atualizar</button></div>
+<p>Confira as ofertas apenas com o veículo parado.</p>
+<label>Veículo <select id="vehicles"></select></label>
+<div id="availability"></div><p id="empty"></p><ul id="offers"></ul>
+</section></section></main></body></html>

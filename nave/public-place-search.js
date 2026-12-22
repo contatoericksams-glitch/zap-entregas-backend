@@ -76,11 +76,11 @@ function parsePlaces(payload,query){
         continue;
       }
     }else if(!wordz.length||!wordz.every(w=>candidateName.includes(w)))continue;
-    found.push({name:query.road?address:name,address,label:query.road?address:name+" · "+address,source});
+    found.push({name:query.road?address:name,address,label:query.road?address:name+" · "+address,placeId:place.id,source});
   }
   const dedup=[...new Map(found.map(p=>[fold(p.name)+"|"+fold(p.address),p])).values()];
   const streetNames=new Set(streets.map(p=>fold(p.street)));
-  return dedup.length===1?dedup[0]:dedup.length?{options:dedup.slice(0,2)}:streetNames.size===1?{streetOnly:streets[0]}:null;
+  return dedup.length===1?dedup[0]:dedup.length?{options:dedup.slice(0,3)}:streetNames.size===1?{streetOnly:streets[0]}:null;
 }
 function streetPrefixQuery(hint){
   if(typeof hint!=="string"||hint.length>85||!/^[\p{L}\s.,'-]+$/u.test(hint))return null;
@@ -101,52 +101,137 @@ function parseStreetSuggestions(payload,query){
     const name=clean(item.structuredFormat?.mainText?.text);
     const context=clean(item.structuredFormat?.secondaryText?.text);
     const local=fold(context).split(",").some(x=>x.trim().replace(/\s*-\s*pr.*$/,"")===area);
-    if(!street.test(fold(name))||!streetName(name).startsWith(query.prefix)||!local||!/\b(?:pr|parana)\b/.test(fold(context)))continue;
+    if(!street.test(fold(name))||!comparableRoad(name).startsWith(comparableRoad(query.prefix))||!local||!/\b(?:pr|parana)\b/.test(fold(context)))continue;
     const source=googleLink({id:item.placeId});
     if(!source)continue;
-    const option={name,city:query.city,label:name+" · "+context,source};
+    const option={name,city:query.city,label:name+" · "+context,source,placeId:item.placeId};
     if(!out.some(p=>p.label===option.label))out.push(option);
   }
   return out.slice(0,3);
 }
-function publicPlaceSearch({key,fetcher=globalThis.fetch,logger=console,now=Date.now,limit=2,timeoutMs=5000}){
+function publicPlaceSearch({key,fetcher=globalThis.fetch,logger=console,now=Date.now,limit=3,timeoutMs=4000,enableGeocoding=true}){
   let used=0;
   const attempted=new Set();
   return async (hint, deadline, opts={})=>{
+    const address=opts.address&&addressQuery(hint);
+    if(address&&enableGeocoding){
+      const id=["geocoding",address.road,address.number,address.district,address.city].join("|");
+      if(!key||now()>=deadline||used>=limit||attempted.has(id))return null;
+      attempted.add(id);used++;
+      const result=await geocode({query:address,key,fetcher,logger,timeoutMs:Math.min(timeoutMs,deadline-now())});
+      if(now()>=deadline)return null;
+      if(result)return result;
+      // The suggestion is a street, never proof of the requested number.
+      return opts.complete?autocomplete({prefix:address.road,city:address.city,number:address.number},deadline):null;
+    }
     const partial=opts.complete&&streetPrefixQuery(hint);
-    if(partial){
-      const id="autocomplete|"+partial.prefix+"|"+partial.city;
+    if(partial)return autocomplete(partial,deadline);
+    const query=address||publicQuery(hint,opts.allowName);
+    if(!query||!key||now()>=deadline||used>=limit)return null;
+    const id=["textSearch",query.name,query.number,query.district,query.city].join("|");
+    if(attempted.has(id))return null;
+    attempted.add(id);used++;
+    const textQuery=query.name+(query.district?", "+query.district:"")+" em "+query.city+", Paraná, Brasil";
+    const locationBias=coveredCoordinates(opts.pickup)?{circle:{center:{latitude:opts.pickup.lat,longitude:opts.pickup.lng},radius:18000}}:undefined;
+    try{
+      const resp=await fetcher(endpoint,{method:"POST",redirect:"error",signal:AbortSignal.timeout(Math.max(1,Math.min(timeoutMs,deadline-now()))),
+        headers:{"X-Goog-Api-Key":key,"X-Goog-FieldMask":fields,"Content-Type":"application/json"},
+        body:JSON.stringify({textQuery,languageCode:"pt-BR",regionCode:"BR",pageSize:3,locationBias})
+      });
+      logger.info?.("NAVE lookup", {provider:"textSearch",status:resp.status,kind:query.road?"address":"public_place"});
+      if(!resp.ok)return null;
+      const result=parsePlaces(await resp.json(),query);
+      return now()<deadline?result:null;
+    }catch{logger.warn("NAVE Google Places unavailable");return null;}
+  };
+  async function autocomplete(partial,deadline){
+      const id=["autocomplete",partial.prefix,partial.number,partial.city].join("|");
       if(!key||now()>=deadline||used>=limit||attempted.has(id))return null;
       attempted.add(id);used++;
       try{
         const resp=await fetcher("https://places.googleapis.com/v1/places:autocomplete",{
-          method:"POST",redirect:"error",signal:AbortSignal.timeout(timeoutMs),
+          method:"POST",redirect:"error",signal:AbortSignal.timeout(Math.max(1,Math.min(timeoutMs,deadline-now()))),
           headers:{"X-Goog-Api-Key":key,"X-Goog-FieldMask":"suggestions.placePrediction.placeId,suggestions.placePrediction.structuredFormat,suggestions.placePrediction.types","Content-Type":"application/json"},
           body:JSON.stringify({input:partial.prefix,languageCode:"pt-BR",regionCode:"br",includedRegionCodes:["br"],includeQueryPredictions:false,locationRestriction:{rectangle:{low:{latitude:-25.1,longitude:-54.5},high:{latitude:-24.3,longitude:-53.25}}}})
         });
         if(!resp.ok){logger.warn("NAVE Google autocomplete provider status "+([400,401,403,429,500,502,503].includes(resp.status)?resp.status:"other"));return null;}
         const options=parseStreetSuggestions(await resp.json(),partial);
         logger.info?.(options.length?"NAVE Google autocomplete returned streets":"NAVE Google autocomplete no local street");
-        return options.length&&now()<deadline?{streetOptions:options}:null;
+        return options.length&&now()<deadline?{streetOptions:options,requestedNumber:partial.number??null}:null;
       }catch{logger.warn("NAVE Google autocomplete unavailable");return null;}
-    }
-    const query=(opts.address&&addressQuery(hint))||publicQuery(hint,opts.allowName);
-    if(!query||!key||now()>=deadline||used>=limit)return null;
-    const id=[query.name,query.district,query.city].join("|");
-    if(attempted.has(id))return null;
-    attempted.add(id);used++;
-    try{
-      const resp=await fetcher(endpoint,{method:"POST",redirect:"error",signal:AbortSignal.timeout(timeoutMs),
-        headers:{"X-Goog-Api-Key":key,"X-Goog-FieldMask":fields,"Content-Type":"application/json"},
-        body:JSON.stringify({textQuery:query.name+(query.district?", "+query.district:"")+" em "+query.city+", Paraná, Brasil",languageCode:"pt-BR",regionCode:"BR",pageSize:3})
-      });
-      if(!resp.ok){logger.warn("NAVE Google Places provider status "+([400,401,403,429,500,502,503].includes(resp.status)?resp.status:"other"));return null;}
-      const result=parsePlaces(await resp.json(),query);
-      if(result?.streetOnly)logger.info?.("NAVE Google Places located street without verified number");
-      else if(result)logger.info?.(query.road?"NAVE Google Places located numbered address":"NAVE Google Places located public candidate");
-      else logger.warn("NAVE Google Places no local candidate");
-      return now()<deadline?result:null;
-    }catch{logger.warn("NAVE Google Places unavailable");return null;}
-  };
+  }
 }
-module.exports={publicQuery,addressQuery,parsePlaces,publicPlaceSearch,streetPrefixQuery,parseStreetSuggestions};
+const geoEndpoint="https://maps.googleapis.com/maps/api/geocode/json";
+const exactTypes=new Set(["ROOFTOP","RANGE_INTERPOLATED"]);
+const streetTypes=new Set(["GEOMETRIC_CENTER","APPROXIMATE"]);
+const comparableRoad=value=>streetName(value).replace(/\b(?:ministro|ministra|doutor|doutora|professor|professora)\b/g," ").replace(/\s+/g," ").trim();
+function coveredCoordinates(point){
+  return Number.isFinite(point?.lat)&&Number.isFinite(point?.lng)&&point.lat>=-25.1&&point.lat<=-24.3&&point.lng>=-54.5&&point.lng<=-53.25;
+}
+function geocodeCandidates(payload,query){
+  const exact=[],partial=[];
+  const area=fold(query.city);
+  for(const result of (Array.isArray(payload?.results)?payload.results:[]).slice(0,8)){
+    const components=Array.isArray(result?.address_components)?result.address_components:[];
+    const get=type=>components.find(c=>c.types?.includes(type))?.long_name;
+    const cityMatches=components.some(c=>c.types?.some(t=>["locality","administrative_area_level_2","sublocality","sublocality_level_1"].includes(t))&&typeof c.long_name==="string"&&fold(c.long_name)===area)
+      || (area==="novo sobradinho"&&components.some(c=>typeof c.long_name==="string"&&fold(c.long_name)===area));
+    const state=components.find(c=>c.types?.includes("administrative_area_level_1"));
+    const country=components.find(c=>c.types?.includes("country"));
+    const road=get("route");
+    if(!cityMatches||state?.short_name!=="PR"||country?.short_name!=="BR"||typeof road!=="string"||comparableRoad(road)!==comparableRoad(query.road))continue;
+    const type=result.geometry?.location_type;
+    const number=get("street_number");
+    const district=get("sublocality_level_1")??get("sublocality")??get("neighborhood");
+    const label=clean(result.formatted_address);
+    const placeId=result.place_id;
+    const point=result.geometry?.location;
+    if(!coveredCoordinates(point)||!label)continue;
+    if(query.district&&(!district||fold(district)!==query.district))continue;
+    if(exactTypes.has(type)&&!result.partial_match&&typeof number==="string"&&fold(number)===query.number){
+      exact.push({name:label,address:label,label,placeId,source:googleLink({id:placeId}),locationType:type,route:clean(road),number:query.number,city:query.city,district:clean(district)});
+    }else if(streetTypes.has(type)){
+      partial.push({street:clean(road),city:query.city,number:query.number});
+    }
+  }
+  const unique=[...new Map(exact.map(x=>[x.placeId??fold(x.label),x])).values()].slice(0,3);
+  return unique.length===1?unique[0]:unique.length?{options:unique}:new Set(partial.map(x=>fold(x.street))).size===1?{streetOnly:partial[0]}:null;
+}
+async function googleGeocodeRequest({key,params,fetcher,logger,timeoutMs,kind}){
+  const url=new URL(geoEndpoint);
+  url.search=new URLSearchParams({...params,language:"pt-BR",region:"br",key}).toString();
+  try{
+    const resp=await fetcher(url,{redirect:"error",signal:AbortSignal.timeout(Math.max(1,timeoutMs))});
+    const body=resp.ok?await resp.json():null;
+    logger.info?.("NAVE lookup",{provider:"geocoding",kind,httpStatus:resp.status,status:body?.status??null,
+      locationTypes:[...new Set((Array.isArray(body?.results)?body.results:[]).slice(0,8).map(r=>r.geometry?.location_type).filter(x=>exactTypes.has(x)||streetTypes.has(x)))]});
+    return body?.status==="OK"?body:null;
+  }catch{logger.warn("NAVE Google Geocoding unavailable");return null;}
+}
+async function geocode({query,key,fetcher=globalThis.fetch,logger=console,timeoutMs=4000}){
+  const address=[query.name,query.district,query.city,"Paraná","Brasil"].filter(Boolean).join(", ");
+  const body=await googleGeocodeRequest({key,params:{address,components:"country:BR|administrative_area:PR",bounds:"-25.1,-54.5|-24.3,-53.25"},fetcher,logger,timeoutMs,kind:"numbered_address"});
+  return body?geocodeCandidates(body,query):null;
+}
+async function reverseGeocode({point,key,fetcher=globalThis.fetch,logger=console,timeoutMs=4000}){
+  if(!key||!coveredCoordinates(point))return null;
+  const body=await googleGeocodeRequest({key,params:{latlng:point.lat+","+point.lng,result_type:"street_address|premise|route"},fetcher,logger,timeoutMs,kind:"shared_location"});
+  const result=body?.results?.find(r=>r.address_components?.some(c=>c.types?.includes("route"))&&r.address_components?.some(c=>c.types?.includes("administrative_area_level_1")&&c.short_name==="PR"));
+  const label=clean(result?.formatted_address);
+  return label||null;
+}
+async function googlePlaceDetails({id,key,fetcher=globalThis.fetch,timeoutMs=4000}){
+  if(!key||!/^[-\w]{6,160}$/.test(id??""))return null;
+  const url=new URL("https://places.googleapis.com/v1/places/"+encodeURIComponent(id));
+  url.searchParams.set("languageCode","pt-BR");url.searchParams.set("regionCode","BR");
+  try{
+    const response=await fetcher(url,{redirect:"error",signal:AbortSignal.timeout(timeoutMs),
+      headers:{"X-Goog-Api-Key":key,"X-Goog-FieldMask":"id,displayName,formattedAddress,addressComponents,types,businessStatus,googleMapsUri"}});
+    if(!response.ok)return null;
+    const place=await response.json();
+    if(place.businessStatus==="CLOSED_PERMANENTLY")return null;
+    const name=clean(place.displayName?.text),address=clean(place.formattedAddress);
+    return name&&address?{name,address,label:address,placeId:id,isStreet:place.types?.includes("route")}:null;
+  }catch{return null;}
+}
+module.exports={publicQuery,addressQuery,parsePlaces,publicPlaceSearch,streetPrefixQuery,parseStreetSuggestions,geocodeCandidates,reverseGeocode,googlePlaceDetails};
