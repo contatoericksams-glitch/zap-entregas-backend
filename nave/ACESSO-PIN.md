@@ -1,0 +1,4 @@
+# Acesso PIN da NAVE
+O PIN só funciona com o cookie seguro do navegador ativado. Convite aleatório, de uso único e prazo curto, gerado pela central exclusivamente após verificar o titular. A central deve entregar separadamente por um canal privado já verificado. Nunca solicitar o PIN. Cinco tentativas erradas bloqueiam o aparelho até nova ativação; a nova ativação revoga o aparelho anterior. Para outro navegador, solicite novo convite. Não desativa os requisitos de aprovação e não interfere nas corridas.
+
+Publicação: migração, NAVE_PIN_PEPPER (segredo aleatório, independente, 32 bytes em hexadecimal) e NAVE_DRIVER_PIN=true. Rotação invalida PINs existentes; emitir novos convites. A autenticação reutiliza sessões oficiais do Supabase sem envio de e-mail. Nenhum convite deve ser salvo no repositório ou em logs; persistir apenas o hash.

@@ -7,7 +7,8 @@ const price = (n) => n == null ? "Valor indisponível" : money.format(Number(n)/
 function logout() {
   token = ""; model = null; online = false;
   $("documents").hidden = true; $("docs-list").replaceChildren(); $("docs-state").textContent="";
-  $("panel").hidden = true; $("login").hidden = false;
+  $("panel").hidden = true; $("login").hidden = pinMode;
+  $("pin-login").hidden = !pinMode;
   ["driver","pickup","destination","fare","ride-status","empty"].forEach(id => $(id).textContent = "");
   $("offers").replaceChildren(); $("vehicles").replaceChildren(); $("active").hidden = true;
 }
@@ -31,7 +32,7 @@ function failure(e, login = false) {
 }
 function render() {
   if (!model) return;
-  $("login").hidden = true; $("panel").hidden = false;
+  $("login").hidden = true; $("pin-login").hidden = true; $("panel").hidden = false;
   $("driver").textContent = model.driverCode || "Motorista";
   const current = $("vehicles").value;
   $("vehicles").replaceChildren(...model.vehicles.map(v => {
@@ -204,7 +205,7 @@ $("reset").addEventListener("submit",async e => {
   for (const button of toggles) {
     button.addEventListener("click",() => visibility(button,button.getAttribute("aria-pressed") !== "true"));
   }
-  for (const id of ["login","reset"]) $(id).addEventListener("submit",maskAll,{capture:true});
+  for (const id of ["login","reset","pin-login"]) $(id).addEventListener("submit",maskAll,{capture:true});
   for (const id of ["forgot","recover-back","reset-back","logout"]) $(id).addEventListener("click",maskAll);
   document.addEventListener("visibilitychange", () => {if(document.hidden) maskAll();});
 }
@@ -266,3 +267,47 @@ async function loadDocuments() {
 }
 $("docs-logout").addEventListener("click",()=>{logout();message("Você saiu do painel.");});
 $("docs-refresh").addEventListener("click",()=>{message("");return loadDocuments();});
+
+let pinMode=false, invitation="";
+const inviteHash=new URLSearchParams(location.hash.slice(1));
+if(inviteHash.has("ativar")){
+  invitation=inviteHash.get("ativar")||"";
+  history.replaceState(null,"","/motorista/");
+}
+function pinPage(){
+  $("login").hidden=true; $("pin-login").hidden=false;
+  $("pin-confirm-wrap").hidden=!invitation;
+  $("pin-confirm").required=Boolean(invitation);
+  $("pin-title").textContent=invitation?"Ativar meu aparelho":"Entrar com PIN";
+  $("pin-guide").textContent=invitation?"Escolha um PIN de 4 dígitos neste navegador.":
+    "Use o seu PIN neste navegador. Se ainda não ativou o aparelho, peça um link à central.";
+  $("pin-enter").textContent=invitation?"Criar PIN":"Entrar";
+}
+void request("pin/config").then(p=>{
+  if(p.enabled && $("recover").hidden && $("reset").hidden){
+    pinMode=true; if(!token)pinPage();
+  }
+}).catch(()=>{if(invitation)message("Ativação indisponível agora. Guarde o link e tente mais tarde.");});
+$("pin-login").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const pin=$("pin-value").value;
+  if(invitation && pin!==$("pin-confirm").value){message("Os dois PINs precisam ser iguais.");return;}
+  $("pin-value").value=""; $("pin-confirm").value="";
+  $("pin-enter").disabled=true;message("");
+  try{
+    if(invitation) {
+      await request("pin/ativar",{invitation,pin});
+      invitation="";pinPage();
+    }
+    const result=await request("pin/entrar",{pin});
+    token=result.accessToken;
+    if(result.mode==="documents"){
+      $("pin-login").hidden=true;$("documents").hidden=false;await loadDocuments();
+    } else await refresh();
+  }catch(error) {
+    message(error.status===401?"PIN não conferiu ou este navegador não está liberado.":
+      error.status===423?"Acesso bloqueado. Peça um novo link de ativação à central.":
+      error.status===410?"Esse link expirou ou já foi usado. Peça outro à central.":
+      "Não consegui abrir o painel agora. Tente mais tarde.");
+  }finally{$("pin-enter").disabled=false;}
+});
