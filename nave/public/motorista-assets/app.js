@@ -187,3 +187,19 @@ $("reset").addEventListener("submit",async e => {
     else message("Este link não é válido ou expirou. Solicite outro em Esqueci minha senha.");
   }
 }
+
+{
+  const toggles = Array.from(document.querySelectorAll(".password-toggle"));
+  function visibility(button, show) {
+    const input = document.getElementById(button.getAttribute("aria-controls"));
+    input.type = show ? "text" : "password";
+    button.setAttribute("aria-pressed",String(show));
+  }
+  function maskAll() { toggles.forEach(button => visibility(button,false)); }
+  for (const button of toggles) {
+    button.addEventListener("click",() => visibility(button,button.getAttribute("aria-pressed") !== "true"));
+  }
+  for (const id of ["login","reset"]) $(id).addEventListener("submit",maskAll,{capture:true});
+  for (const id of ["forgot","recover-back","reset-back","logout"]) $(id).addEventListener("click",maskAll);
+  document.addEventListener("visibilitychange", () => {if(document.hidden) maskAll();});
+}
