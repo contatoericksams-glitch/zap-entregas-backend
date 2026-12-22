@@ -15,6 +15,18 @@
 <label>E-mail <input id="email" type="email" autocomplete="username" maxlength="254" required></label>
 <label>Senha <input id="password" type="password" autocomplete="current-password" required></label>
 <button id="enter" type="submit">Entrar</button>
+<button id="forgot" class="quiet" type="button">Esqueci minha senha</button>
+</form>
+<form id="recover" class="card" method="post" hidden>
+<h2>Recuperar senha</h2><p>Use o e-mail do cadastro. Abra o link no mesmo navegador em que pediu a recuperação.</p>
+<label>E-mail <input id="recover-email" type="email" autocomplete="email" maxlength="254" required></label>
+<button type="submit">Enviar link</button> <button class="quiet" type="button" id="recover-back">Voltar</button>
+</form>
+<form id="reset" class="card" method="post" hidden>
+<h2>Escolher nova senha</h2>
+<label>Nova senha <input id="new-password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
+<label>Confirmar nova senha <input id="confirm-password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
+<button type="submit">Salvar nova senha</button> <button class="quiet" type="button" id="reset-back">Voltar</button>
 </form>
 <section id="panel" hidden>
 <div class="bar"><span id="driver"></span><button id="logout" class="quiet" type="button">Sair</button></div>

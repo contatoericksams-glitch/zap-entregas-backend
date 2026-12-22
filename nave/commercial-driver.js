@@ -1,6 +1,7 @@
 "use strict";
 
 const path = require("node:path");
+const { mountDriverRecovery } = require("./driver-recovery");
 const { createClient } = require("@supabase/supabase-js");
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const timed = (query) => query.abortSignal(AbortSignal.timeout(8000));
@@ -12,6 +13,7 @@ const limitedFetch = (input, init = {}) => fetch(input, {
 
 function mountCommercialDriver(app, db, env = process.env) {
   const enabled = () => env.NAVE_COMMERCIAL_DRIVER_ACCEPTANCE === "true" && db;
+  mountDriverRecovery(app, enabled, env);
   const read = (result) => {
     if (result.error) throw result.error;
     return result.data;

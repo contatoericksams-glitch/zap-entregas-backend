@@ -136,3 +136,54 @@ $("refresh").addEventListener("click", () => {message(""); return refresh();});
 document.addEventListener("visibilitychange",refresh);
 window.setInterval(refresh,10000);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/motorista/sw.js").catch(() => {});
+
+let recoveryCode = "";
+function recoveryView(view) {
+  for (const name of ["login","recover","reset"]) $(name).hidden = name !== view;
+}
+function returnLogin() {
+  recoveryCode = "";
+  $("reset").reset();
+  recoveryView("login");
+  message("");
+}
+$("forgot").addEventListener("click", () => {
+  $("recover-email").value = $("email").value;
+  recoveryView("recover"); message(""); $("recover-email").focus();
+});
+$("recover-back").addEventListener("click",returnLogin);
+$("reset-back").addEventListener("click",returnLogin);
+$("recover").addEventListener("submit",async e => {
+  e.preventDefault();
+  const btn = e.submitter; if (btn) btn.disabled = true;
+  try {
+    await request("senha/recuperar",{email:$("recover-email").value});
+    message("Se houver cadastro com esse e-mail, você receberá um link. Confira o spam e abra no mesmo navegador.");
+  } catch {message("Não foi possível solicitar o link agora. Tente novamente mais tarde.");}
+  finally { if(btn) btn.disabled = false; }
+});
+$("reset").addEventListener("submit",async e => {
+  e.preventDefault();
+  const password = $("new-password").value;
+  if (password !== $("confirm-password").value) {message("As senhas não são iguais."); return;}
+  if (new TextEncoder().encode(password).length > 72) {message("A senha é longa demais. Use até 72 bytes."); return;}
+  const btn = e.submitter; if (btn) btn.disabled = true;
+  try {
+    await request("senha/redefinir",{code:recoveryCode,password});
+    returnLogin(); message("Senha alterada. Entre com a nova senha."); $("email").focus();
+  } catch (err) {
+    returnLogin();
+    message(err.status === 422 ? "A senha não foi aceita. Solicite outro link e escolha uma senha diferente." :
+       "Não foi possível alterar a senha. Solicite um novo link e abra neste mesmo navegador.");
+  } finally { if(btn) btn.disabled = false; }
+});
+{
+  const params = new URLSearchParams(location.search);
+  const hash = new URLSearchParams(location.hash.slice(1));
+  if (params.has("code") || params.has("error") || hash.has("error") || hash.has("access_token")) {
+    recoveryCode = params.get("code") || "";
+    history.replaceState(null,"","/motorista/");
+    if (recoveryCode) {recoveryView("reset"); $("new-password").focus();}
+    else message("Este link não é válido ou expirou. Solicite outro em Esqueci minha senha.");
+  }
+}

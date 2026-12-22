@@ -1,0 +1,3 @@
+# Recuperação da senha do motorista
+Em Authentication → URL Configuration no projeto Supabase da NAVE, inclua exatamente https://nave-whatsapp-backend.onrender.com/motorista/ na lista Redirect URLs, preservando as URLs anteriores. O e-mail de recuperação deve usar o link padrão de confirmação do Supabase. Não altere o SMTP existente. O link precisa ser aberto no mesmo navegador em que foi solicitado; o navegador guarda temporariamente a prova PKCE em cookie seguro.
+O acesso ao painel continua sujeito à aprovação do motorista. A interface não confirma se o e-mail pertence a uma conta. Validar a entrega com conta autorizada antes de anunciar que o fluxo está operacional.
