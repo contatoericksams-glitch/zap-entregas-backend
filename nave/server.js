@@ -7,6 +7,7 @@ const { createPassengerFlow,probePublicRoute } = require("./flow");
 const { createDriverPilot } = require("./driver_pilot");
 const { createFullAiPilot, aiPilotConfigured } = require("./full-ai-pilot");
 
+const { mountCommercialDriver } = require("./commercial-driver");
 const path = require("node:path");
 const app = express();
 // Páginas públicas de privacidade e exclusão de dados da NAVE.
@@ -34,6 +35,8 @@ app.use(express.json({
   limit: "128kb",
   verify: (req, _res, buf) => { req.rawBody = Buffer.from(buf); },
 }));
+
+mountCommercialDriver(app, supabase);
 
 const clientReady = () => Boolean(supabase && config.verifyToken && config.appSecret && config.phoneNumberId && config.accessToken);
 
