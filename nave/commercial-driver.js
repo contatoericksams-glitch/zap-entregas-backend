@@ -1,6 +1,7 @@
 "use strict";
 
 const path = require("node:path");
+const { mountDriverDocuments, canSubmit } = require("./driver-documents");
 const { mountDriverRecovery } = require("./driver-recovery");
 const { createClient } = require("@supabase/supabase-js");
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -14,6 +15,7 @@ const limitedFetch = (input, init = {}) => fetch(input, {
 function mountCommercialDriver(app, db, env = process.env) {
   const enabled = () => env.NAVE_COMMERCIAL_DRIVER_ACCEPTANCE === "true" && db;
   mountDriverRecovery(app, enabled, env);
+  mountDriverDocuments(app, db, enabled, env);
   const read = (result) => {
     if (result.error) throw result.error;
     return result.data;
@@ -78,8 +80,12 @@ function mountCommercialDriver(app, db, env = process.env) {
         const status = error?.status;
         return res.sendStatus(status === 429 ? 429 : status >= 500 ? 503 : 401);
       }
-      if (!eligible(read(await profile(data.user.id)))) return res.sendStatus(403);
-      return res.json({accessToken:data.session.access_token});
+      const p = read(await profile(data.user.id));
+      if (eligible(p)) return res.json({accessToken:data.session.access_token,mode:"driver"});
+      if (data.user.email_confirmed_at && canSubmit(p?.status)) {
+        return res.json({accessToken:data.session.access_token,mode:"documents"});
+      }
+      return res.sendStatus(403);
     } catch {
       console.error("NAVE driver sign-in unavailable");
       return res.sendStatus(503);
