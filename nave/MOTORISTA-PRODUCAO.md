@@ -1,0 +1,4 @@
+# Painel do motorista da NAVE
+A rota destinada ao motorista é `/motorista/`. Não usa o painel piloto. A tela exige login de um motorista aprovado e mostra somente ofertas comerciais atribuídas a esse cadastro. A oferta só expõe tarifa, distância e tempo; os endereços aparecem depois do aceite. Sem conteúdo de corrida no cache do navegador ou token persistido pelo app.
+
+O Render não deve habilitar `NAVE_COMMERCIAL_DRIVER_ACCEPTANCE` sem a migração de aceite, a chave pública `SUPABASE_PUBLISHABLE_KEY` (ou `SUPABASE_ANON_KEY`) do mesmo projeto do backend e o fluxo comercial completo. A chave de serviço fica exclusivamente no servidor. O painel não cria ofertas, não atribui motoristas, não muda o estado após aceitar e não envia mensagem ao passageiro. Não use ofertas do piloto para preenchê-lo.
