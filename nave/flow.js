@@ -1,6 +1,6 @@
 "use strict";
 
-// Cotação apenas: sem criação de corrida, oferta a motorista ou cobrança.
+// Cotação por padrão; despacho comercial exige habilitação e confirmação explícita.
 const {title,quoteCents,createRouteClient} = require("./primeira-classe");
 const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const {fromRow, confirmationCard, pointCommand} = require("./point-confirmation");
@@ -111,6 +111,28 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
   async function handle(contactId, message) {
     const text = message.type === "text" ? clean(message.text?.body) : "";
     const cmd = simple(text);
+    const dispatchEnabled = process.env.NAVE_COMMERCIAL_DISPATCH === "true";
+    const code = /^nave_book_([0-9a-f-]{36})$/i.exec(message.interactive?.button_reply?.id||"")?.[1] ||
+      /^pedir ([0-9a-f-]{36})$/i.exec(cmd)?.[1];
+    if (code && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(code)) {
+      if (!dispatchEnabled) return "A NAVE ainda não está recebendo pedidos de corrida por aqui.";
+      const r=await supabase.rpc("nave_dispatch_commercial",{p_contact:contactId,p_ride:code})
+        .abortSignal(AbortSignal.timeout(8000));
+      errorCheck(r,"dispatch_commercial");
+      return ({
+        sent:"Pedido enviado aos motoristas disponíveis. Te aviso quando alguém aceitar. Por enquanto, não faça nenhum pagamento.",
+        already:"Você já confirmou esta corrida. Não abri outro pedido.",
+        active:"Você já tem uma corrida em andamento. Não abri outro pedido.",
+        no_driver:"Não encontrei motorista disponível agora. Nenhuma corrida foi aberta. Você pode tentar novamente enquanto a cotação estiver válida.",
+        invalid:"Essa cotação não está mais disponível. Mande *COTAR* para calcular outra.",
+      })[r.data] || "Não confirmei esse pedido. Consulte a central antes de tentar de novo.";
+    }
+    if (cmd === "cancelar" && dispatchEnabled) {
+      const r=await supabase.rpc("nave_cancel_dispatch",{p_contact:contactId}).abortSignal(AbortSignal.timeout(8000));
+      errorCheck(r,"cancel_dispatch");
+      if(r.data==="cancelled") return "Pedido cancelado antes de um motorista aceitar.";
+      if(r.data==="assigned") return "Seu motorista já aceitou. Fale com a central antes de cancelar.";
+    }
     let state = await getState(contactId);
     if (state?.updated_at && Date.now() - new Date(state.updated_at).getTime() > 24 * 3600000) {
       await reset(contactId, state, "Consulta expirada após 24 horas");
@@ -331,19 +353,27 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
         return "⚠️ A rota encontrada deu "+(route.distance/1000).toFixed(1).replace(".",",")+" km, acima do limite desta consulta. Não vou calcular tarifa. Digite *REINICIAR* para conferir o embarque e o destino.";
       }
       const cents=quoteCents(route);
-      // No paid ride or offer. Keep this draft unbookable in the legacy schema.
+      // Only a fresh, explicitly confirmed quote can become a commercial ride.
+      const commercial = dispatchEnabled && process.env.NAVE_COMMERCIAL_DRIVER_ACCEPTANCE === "true";
       errorCheck(await supabase.from("nave_wa_ride_requests").update({
         destination_confirmed_at:new Date().toISOString(),
         route_distance_m:route.distance,route_duration_s:route.duration,
         fare_quote_cents:cents,quote_is_test_only:true,
+        ...(commercial?{commercial_quote_until:new Date(Date.now()+10*60*1000).toISOString()}:{}),
         updated_at:new Date().toISOString(),
       }).eq("id",req.id).eq("status","draft"),"save_quote_only");
       await updateState(contactId,"idle",null);
-      return "⚡ *NAVE — "+title+"*\n\n📍 Embarque: "+pickup.label+
+      const summary = "⚡ *NAVE — "+title+"*\n\n📍 Embarque: "+pickup.label+
         "\n🏁 Destino: "+point.label+
         "\n📏 "+(route.distance/1000).toFixed(1).replace(".",",")+" km · "+
         Math.max(1,Math.round(route.duration/60))+" min"+
-        "\n💰 Estimativa: *"+brl.format(cents/100)+"*"+
+        "\n💰 "+(commercial?"Valor":"Estimativa")+": *"+brl.format(cents/100)+"*";
+      if (commercial) return {kind:"commercial_quote",text:summary+
+        "\n\nPagamento por Pix à NAVE, sem cartão. Só confirma se quiser chamar uma corrida real. A cotação vale por 10 minutos."+
+        "\n\nToque em *Pedir corrida* ou responda PEDIR "+req.id+
+        "\nRota: © OpenStreetMap — openstreetmap.org/copyright",
+        buttons:[{id:"nave_book_"+req.id,title:"Pedir corrida"}]};
+      return summary+
         "\n\nNenhuma corrida foi reservada, nenhum motorista foi chamado e não houve cobrança."+
         "\nDados de rota: © OpenStreetMap — openstreetmap.org/copyright";
     }
