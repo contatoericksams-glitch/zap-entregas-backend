@@ -6,6 +6,7 @@ const message = (s) => { $("message").textContent = s; };
 const price = (n) => n == null ? "Valor indisponível" : money.format(Number(n)/100);
 function logout() {
   token = ""; model = null; online = false;
+  $("documents").hidden = true; $("docs-list").replaceChildren(); $("docs-state").textContent="";
   $("panel").hidden = true; $("login").hidden = false;
   ["driver","pickup","destination","fare","ride-status","empty"].forEach(id => $(id).textContent = "");
   $("offers").replaceChildren(); $("vehicles").replaceChildren(); $("active").hidden = true;
@@ -76,7 +77,7 @@ function render() {
   })));
 }
 async function refresh() {
-  if (!token || loading || accepting || document.hidden) return;
+  if (!token || loading || accepting || document.hidden || !$("documents").hidden) return;
   loading = true; $("refresh").disabled = true;
   const before = token;
   try {
@@ -123,8 +124,12 @@ $("login").addEventListener("submit", async (e) => {
   e.preventDefault(); $("enter").disabled = true; message("");
   const password = $("password").value; $("password").value = "";
   try {
-    token = (await request("sessao",{email:$("email").value,password})).accessToken;
-    await refresh();
+    const signed = await request("sessao",{email:$("email").value,password});
+    token = signed.accessToken;
+    if(signed.mode==="documents"){
+      $("login").hidden=true; $("documents").hidden=false;
+      await loadDocuments();
+    } else await refresh();
   } catch (e) { failure(e,true); }
   finally { $("enter").disabled = false; }
 });
@@ -203,3 +208,61 @@ $("reset").addEventListener("submit",async e => {
   for (const id of ["forgot","recover-back","reset-back","logout"]) $(id).addEventListener("click",maskAll);
   document.addEventListener("visibilitychange", () => {if(document.hidden) maskAll();});
 }
+
+const documentTypes = [
+  ["cnh_ear","CNH com EAR"],
+  ["vehicle_registration","CRLV vigente do veículo"],
+  ["background_certificate","Certidão de antecedentes criminais"],
+];
+const documentStatus = {pending:"Recebido, aguardando análise.",approved:"Aprovado.",rejected:"Não aprovado. Envie outro arquivo.",expired:"Vencido. Envie um documento atualizado."};
+let documentsBusy = false;
+async function loadDocuments() {
+  if(!token || $("documents").hidden) return;
+  const before=token;
+  try {
+    const page=await request("documentos");
+    if(before!==token || $("documents").hidden) return;
+    $("docs-state").textContent=page.status==="approved" ?
+      "Cadastro aprovado. Saia e entre novamente para abrir o painel." :
+      "Cadastro em análise pela central. Confira os documentos abaixo.";
+    $("docs-list").replaceChildren(...documentTypes.map(([kind,label])=>{
+      const row=document.createElement("section"); row.className="document-row";
+      const title=document.createElement("h3");title.textContent=label;
+      const status=document.createElement("p");status.textContent=documentStatus[page.documents[kind]] || "Nenhum arquivo recebido.";
+      row.append(title,status);
+      if(page.canSubmit && !["pending","approved"].includes(page.documents[kind])){
+        const form=document.createElement("form"), file=document.createElement("input"), btn=document.createElement("button");
+        file.type="file";file.required=true;file.accept="image/jpeg,image/png,application/pdf";file.setAttribute("aria-label",label);
+        btn.type="submit";btn.textContent="Enviar documento";
+        form.addEventListener("submit",async event=>{
+          event.preventDefault(); if(documentsBusy)return;
+          const selected=file.files[0];
+          if(!selected || !["image/jpeg","image/png","application/pdf"].includes(selected.type)||selected.size>5*1024*1024){
+            message("Escolha um arquivo JPG, PNG ou PDF de até 5 MB.");return;
+          }
+          documentsBusy=true; btn.disabled=true;
+          const priorToken=token;
+          try{
+            const response=await fetch("/api/motorista/documentos/"+kind,{
+              method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":selected.type},body:selected,
+              cache:"no-store",signal:AbortSignal.timeout(25000),
+            });
+            if(!response.ok)throw Object.assign(new Error(),{status:response.status});
+            if(priorToken===token){message("Documento recebido. Aguarde a análise.");await loadDocuments();}
+          }catch(error){
+            if(priorToken===token){
+              if(error.status===401){logout();message("Entre novamente para enviar seus documentos.");}
+              else if(error.status===409){message("Já existe um documento em análise para este item.");await loadDocuments();}
+              else if([413,415].includes(error.status))message("Envie JPG, PNG ou PDF válido de até 5 MB.");
+              else {message("Não confirmei o envio. Confira a situação antes de reenviar.");await loadDocuments();}
+            }
+          }finally{documentsBusy=false;btn.disabled=false;}
+        });
+        form.append(file,btn);row.append(form);
+      }
+      return row;
+    }));
+  }catch(error){if(before===token)failure(error);}
+}
+$("docs-logout").addEventListener("click",()=>{logout();message("Você saiu do painel.");});
+$("docs-refresh").addEventListener("click",()=>{message("");return loadDocuments();});

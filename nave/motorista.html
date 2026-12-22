@@ -5,8 +5,8 @@
 <title>NAVE | Motorista</title>
 <link rel="manifest" href="/motorista-assets/app.webmanifest">
 <link rel="icon" href="/motorista-assets/nave-192.svg">
-<link rel="stylesheet" href="/motorista-assets/app.css?v=3">
-<script defer src="/motorista-assets/app.js?v=3"></script>
+<link rel="stylesheet" href="/motorista-assets/app.css?v=4">
+<script defer src="/motorista-assets/app.js?v=4"></script>
 </head><body><main>
 <header><p class="brand">NAVE <span>PRIMEIRA CLASSE</span></p><h1>Painel do motorista</h1></header>
 <p id="message" role="status" aria-live="polite"></p>
@@ -40,6 +40,14 @@
 </button></div>
 <button type="submit">Salvar nova senha</button> <button class="quiet" type="button" id="reset-back">Voltar</button>
 </form>
+<section id="documents" class="card" hidden aria-labelledby="documents-title">
+<div class="bar"><h2 id="documents-title">Documentos do motorista</h2>
+<button id="docs-logout" type="button" class="quiet">Sair</button></div>
+<p id="docs-state"></p>
+<p>Envie JPG, PNG ou PDF de até 5 MB. Os arquivos são privados. Enviar não libera corridas.</p>
+<div id="docs-list"></div>
+<button id="docs-refresh" class="quiet" type="button">Atualizar situação</button>
+</section>
 <section id="panel" hidden>
 <div class="bar"><span id="driver"></span><button id="logout" class="quiet" type="button">Sair</button></div>
 <section id="active" class="card" hidden aria-labelledby="active-title">
