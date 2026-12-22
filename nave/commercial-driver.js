@@ -3,6 +3,7 @@
 const path = require("node:path");
 const { mountDriverDocuments, canSubmit } = require("./driver-documents");
 const { mountDriverRecovery } = require("./driver-recovery");
+const { mountDriverPin } = require("./driver-pin");
 const { createClient } = require("@supabase/supabase-js");
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const timed = (query) => query.abortSignal(AbortSignal.timeout(8000));
@@ -14,7 +15,8 @@ const limitedFetch = (input, init = {}) => fetch(input, {
 
 function mountCommercialDriver(app, db, env = process.env) {
   const enabled = () => env.NAVE_COMMERCIAL_DRIVER_ACCEPTANCE === "true" && db;
-  mountDriverRecovery(app, enabled, env);
+  mountDriverRecovery(app, () => enabled() && env.NAVE_DRIVER_PIN !== "true", env);
+  mountDriverPin(app, db, enabled, env);
   mountDriverDocuments(app, db, enabled, env);
   const read = (result) => {
     if (result.error) throw result.error;
@@ -61,7 +63,7 @@ function mountCommercialDriver(app, db, env = process.env) {
 
   app.post("/api/motorista/sessao", async (req, res) => {
     res.set("Cache-Control", "no-store");
-    if (!enabled()) return res.sendStatus(404);
+    if (!enabled() || env.NAVE_DRIVER_PIN === "true") return res.sendStatus(404);
     const key = env.SUPABASE_PUBLISHABLE_KEY || env.SUPABASE_ANON_KEY;
     if (!env.SUPABASE_URL || !key || !env.NAVE_SUPABASE_AUTH_HOST) return res.sendStatus(503);
     const {email, password} = req.body || {};
