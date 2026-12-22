@@ -2,9 +2,50 @@
 const $ = (id) => document.getElementById(id);
 const money = new Intl.NumberFormat("pt-BR", {style:"currency",currency:"BRL"});
 let token = "", model = null, loading = false, accepting = false, online = false, presenceBusy = false;
+let gpsRide = "", gpsWatch = null, gpsLast = 0, gpsBusy = false;
+function stopTripGps(note = "") {
+  if (gpsWatch !== null) navigator.geolocation.clearWatch(gpsWatch);
+  gpsWatch = null; gpsRide = "";
+  $("trip-gps-button").textContent = "Compartilhar trajeto";
+  $("trip-gps-status").textContent = note;
+}
+function startTripGps() {
+  const id = model?.ride?.id;
+  if (!token || !id || !model?.tripGpsEnabled || model.ride.status !== "in_progress") return;
+  if (!window.isSecureContext || !navigator.geolocation) {
+    stopTripGps("Localização indisponível neste navegador."); return;
+  }
+  gpsRide = id; gpsLast = 0;
+  $("trip-gps-status").textContent = "Aguardando localização. Mantenha o painel aberto.";
+  $("trip-gps-button").textContent = "Parar compartilhamento";
+  gpsWatch = navigator.geolocation.watchPosition(async (pos) => {
+    if (id !== gpsRide || !token || document.hidden || gpsBusy || Date.now() - gpsLast < 8000) return;
+    if (Date.now()-pos.timestamp > 15000 || pos.coords.accuracy > 50) {
+      $("trip-gps-status").textContent="Aguardando um sinal de GPS mais preciso."; return;
+    }
+    gpsLast = Date.now(); gpsBusy = true;
+    try {
+      const got = await request("corridas/"+encodeURIComponent(id)+"/localizacao",{
+        latitude:pos.coords.latitude,longitude:pos.coords.longitude,accuracy:pos.coords.accuracy,
+      });
+      if (id===gpsRide && got.saved) $("trip-gps-status").textContent="Trajeto sendo registrado. Mantenha o painel aberto.";
+    } catch(e) {
+      if (id===gpsRide) {
+        if ([401,403,404].includes(e.status)) stopTripGps("Compartilhamento interrompido.");
+        else $("trip-gps-status").textContent="Sem conexão para enviar o GPS.";
+      }
+    } finally {gpsBusy=false;}
+  }, () => stopTripGps("Autorize a localização para registrar o trajeto."),{
+    enableHighAccuracy:true,maximumAge:0,timeout:15000,
+  });
+}
+$("trip-gps-button").addEventListener("click", () => {
+  if (gpsWatch===null) startTripGps(); else stopTripGps("Compartilhamento pausado.");
+});
 const message = (s) => { $("message").textContent = s; };
 const price = (n) => n == null ? "Valor indisponível" : money.format(Number(n)/100);
 function logout() {
+  stopTripGps();
   token = ""; model = null; online = false;
   $("panel").hidden = true; $("login").hidden = false;
   ["driver","pickup","destination","fare","ride-status","empty"].forEach(id => $(id).textContent = "");
@@ -40,6 +81,9 @@ function render() {
   if (model.vehicles.some(v => v.id === current)) $("vehicles").value = current;
   $("active").hidden = !model.ride;
   const ride = model.ride;
+  const canShare = model.tripGpsEnabled && ride?.status === "in_progress";
+  $("trip-gps").hidden = !canShare;
+  if (gpsRide && (!canShare || gpsRide!==ride.id)) stopTripGps();
   $("ride-status").textContent = ride ? ({accepted:"Você aceitou esta corrida.",arriving:"Chegada registrada. Confirme o local com o passageiro.",in_progress:"Viagem iniciada."})[ride.status] || "" : "";
   $("pickup").textContent = ride?.pickup_label ?? "";
   $("destination").textContent = ride?.destination_label ?? "";
@@ -105,7 +149,10 @@ async function advance(id,next) {
   const before=token;
   try {
     await request("corridas/"+encodeURIComponent(id)+"/etapa",{next,pickupConfirmed:next==="in_progress"});
-    if(token===before) message(next==="completed"?"Corrida encerrada.":"Etapa registrada.");
+    if(token===before) {
+      if(next==="completed") stopTripGps();
+      message(next==="completed"?"Corrida encerrada.":"Etapa registrada.");
+    }
   } catch(e){if(token===before)failure(e);}
   finally {accepting=false;if(token===before){render();await refresh();}}
 }

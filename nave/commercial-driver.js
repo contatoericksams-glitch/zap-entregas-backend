@@ -100,7 +100,7 @@ function mountCommercialDriver(app, db, env = process.env) {
         .eq("accepted_driver_id",id).eq("quote_is_test_only",false)
         .in("status",["accepted","arriving","in_progress"]).maybeSingle()),
     ]);
-    return res.json({dispatchEnabled:env.NAVE_COMMERCIAL_DISPATCH === 'true',driverCode:p.driver_code,vehicles:read(vehicleRows),offers:read(offerRows),ride:read(activeRide)});
+    return res.json({tripGpsEnabled:env.NAVE_COMMERCIAL_TRIP_GPS === "true",dispatchEnabled:env.NAVE_COMMERCIAL_DISPATCH === 'true',driverCode:p.driver_code,vehicles:read(vehicleRows),offers:read(offerRows),ride:read(activeRide)});
   }));
 
   app.post("/api/motorista/disponibilidade", protect(async (req,res,id) => {
@@ -118,6 +118,17 @@ function mountCommercialDriver(app, db, env = process.env) {
     read(await timed(db.from("nave_driver_presence").upsert({driver_id:id,vehicle_id:car.id,
       available_until:new Date(Date.now()+35000).toISOString()},{onConflict:"driver_id"})));
     return res.json({available:true});
+  }));
+
+  app.post("/api/motorista/corridas/:id/localizacao", protect(async (req,res,id) => {
+    if (env.NAVE_COMMERCIAL_TRIP_GPS !== "true") return res.sendStatus(404);
+    const {latitude,longitude,accuracy} = req.body || {};
+    if (!UUID.test(req.params.id) || ![latitude,longitude,accuracy].every(Number.isFinite) ||
+        Math.abs(latitude)>90 || Math.abs(longitude)>180 || accuracy<0 || accuracy>50) return res.sendStatus(400);
+    const saved = read(await timed(db.rpc("nave_record_trip_gps",{
+      p_ride:req.params.id,p_driver:id,p_lat:latitude,p_lng:longitude,p_accuracy:accuracy,
+    })));
+    return res.json({saved:Boolean(saved)});
   }));
 
   app.post("/api/motorista/corridas/:id/etapa", protect(async (req,res,id) => {
