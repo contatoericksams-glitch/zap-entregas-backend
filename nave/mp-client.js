@@ -42,6 +42,12 @@ function makeClient(token,fetcher=fetch) {
   return {
     methods:()=>request("/v1/payment_methods"),
     create:(params,key)=>request("/v1/orders","POST",orderBody(params),key),
+    sandboxCreate:(params,key)=>{
+      if(!params.reference.startsWith("nave-sandbox-")||!emailValid(params.email))throw Error("sandbox parameters");
+      // This isolated unpaid probe never uses a ride or sends a checkout link. Test credentials only.
+      return request("/v1/orders","POST",{type:"online",processing_mode:"manual",total_amount:money(params.amount),external_reference:params.reference,payer:{email:params.email},
+        items:[{title:"NAVE - validação de integração",unit_price:money(params.amount),quantity:1}],expiration_time:"PT30M"},key);
+    },
     get:id=>{if(!orderId(id))throw Error("invalid order id");return request("/v1/orders/"+id);}
   };
 }
