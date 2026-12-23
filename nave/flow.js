@@ -7,6 +7,7 @@ const {fromRow, confirmationCard, pointCommand} = require("./point-confirmation"
 const { catalog } = require("./local-address");
 const { publicPlaceSearch, addressQuery, publicQuery, reverseGeocode, googlePlaceDetails } = require("./public-place-search");
 const {intakeText,publicNameAllowed,recoveryAddress,composeDistrict}=require("./live-address-intake");
+const {createGoogleRouteClient,googleRouteConfigured}=require("./google-route");
 const { createHash } = require("node:crypto");
 const locks = new Map();
 const googleCredit="\nFonte: Google Maps";
@@ -72,6 +73,18 @@ function retryableRoutingError(error) {
 function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRoute, warm=warmRouting,paymentReady=()=>false,googleEnv=process.env,googleFetch=globalThis.fetch}={}) {
   const googleKey=googleEnv.NAVE_GOOGLE_PLACES_API_KEY;
   const googleEnabled=liveGoogleConfigured(googleEnv);
+  const googleRoute=googleEnabled&&googleRouteConfigured(googleEnv)?createGoogleRouteClient({env:googleEnv,fetcher:googleFetch}):null;
+  const clearGoogle=phase=>googleRoute?{[phase+"_google_place_id"]:null,[phase+"_google_confirmed_id"]:null,google_quote_until:null}:{};
+  async function fullGooglePoint(id){
+    const result=await googlePlaceDetails({id,key:googleKey,fetcher:googleFetch});
+    return result?.verifiedPremise&&!result.isStreet?result:null;
+  }
+  async function googleCandidate(hit,ownInput){
+    if(!googleRoute||!hit?.placeId||!["ROOFTOP","RANGE_INTERPOLATED","PUBLIC_PLACE"].includes(hit.locationType))return null;
+    const details=await fullGooglePoint(hit.placeId);
+    if(!details||details.city!==hit.city)return null;
+    return {point:{placeId:hit.placeId,label:statedAddress(ownInput)||"Local escolhido no Google Maps",source:"google-place-id"},label:details.label};
+  }
   const lookupGoogle=(hint,opts={})=>publicPlaceSearch({key:googleKey,fetcher:googleFetch})(hint,Date.now()+6500,opts);
   async function updateState(contactId, step, requestId) {
     errorCheck(await supabase.from("nave_wa_conversation_states").upsert({
@@ -176,7 +189,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
       if (state.step === "awaiting_destination" && !req.pickup_confirmed_at) {
         errorCheck(await supabase.from("nave_wa_ride_requests").update({
           pickup_label:null,pickup_lat:null,pickup_lng:null,
-          destination_label:null,destination_lat:null,destination_lng:null,
+          destination_label:null,destination_lat:null,destination_lng:null,...clearGoogle("pickup"),...clearGoogle("destination"),
           route_distance_m:null,route_duration_s:null,updated_at:new Date().toISOString(),
         }).eq("id",req.id).eq("status","draft"),"restart_unconfirmed_pickup");
         await updateState(contactId,"awaiting_pickup",req.id);
@@ -185,7 +198,13 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
       const phase = state.step === "awaiting_pickup" ? "pickup" : "destination";
       const destination = phase === "destination";
       const destDetails = "Digite o endereço do destino com rua, número e bairro ou cidade. Se for um comércio, informe o nome e a unidade ou um ponto de referência conhecido.";
-      const previous = fromRow(req,phase);
+      let previous = fromRow(req,phase);
+      if(previous?.placeId){
+        if(!googleRoute)return "A consulta deste endereço foi interrompida. Digite REINICIAR para conferir os locais.";
+        const detail=await fullGooglePoint(previous.placeId);
+        if(!detail)return "Ainda não consegui confirmar esse endereço no mapa. Digite outro endereço ou REINICIAR para começar de novo.";
+        previous={...previous,label:detail.label};
+      }
       if(destination && message.type==="location") return destDetails;
       if(intake.greeting){
         if(previous)return confirmationCard(req,phase,previous);
@@ -196,7 +215,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
         if(addressQuery(desired)||publicQuery(desired,publicNameAllowed(desired))){
           errorCheck(await supabase.from("nave_wa_ride_requests").update({
             destination_label:deferredDestinationPrefix+statedAddress(desired),
-            destination_lat:null,destination_lng:null,destination_confirmed_at:null,
+            destination_lat:null,destination_lng:null,destination_confirmed_at:null,...clearGoogle("destination"),
           }).eq("id",req.id).eq("status","draft"),"remember_unconfirmed_destination");
         }
         if(intake.pickup)return handle(contactId,{type:"text",text:{body:intake.pickup}});
@@ -208,7 +227,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
         if(googleEnabled)errorCheck(await supabase.from("nave_wa_conversation_states").update({address_options:null}).eq("contact_id",contactId),"clear_address_options");
         errorCheck(await supabase.from("nave_wa_ride_requests").update({
           [phase+"_label"]:null,[phase+"_lat"]:null,[phase+"_lng"]:null,
-          [phase+"_confirmed_at"]:null,route_distance_m:null,route_duration_s:null,
+          [phase+"_confirmed_at"]:null,route_distance_m:null,route_duration_s:null,...clearGoogle(phase),
           updated_at:new Date(Math.max(Date.now(),(Date.parse(req.updated_at)||0)+1)).toISOString(),
         }).eq("id",req.id).eq("status","draft"),"clear_unconfirmed_point");
         return destination ? destDetails : "Envie outro pino, o nome do lugar ou o endereço. Nenhuma tarifa foi calculada.";
@@ -220,7 +239,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
           const label=statedPrefix+statedAddress(value);
           errorCheck(await supabase.from("nave_wa_ride_requests").update({
             [phase+"_label"]:label,[phase+"_lat"]:null,[phase+"_lng"]:null,[phase+"_confirmed_at"]:null,
-            route_distance_m:null,route_duration_s:null,
+            route_distance_m:null,route_duration_s:null,...clearGoogle(phase),
             updated_at:new Date(Math.max(Date.now(),(Date.parse(req.updated_at)||0)+1)).toISOString(),
           }).eq("id",req.id).eq("status","draft"),"save_address_waiting_pin");
           return "Anotei o endereço, mas não confirmei o número no mapa. "+requestPin+" Não precisa digitar o endereço de novo. Nenhuma tarifa foi calculada.";
@@ -265,6 +284,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
           if(hit?.label){
             point=independentlyMapped(hit,parsed?.number);
             if(point)googleLabel=hit.label;
+            else {const choice=await googleCandidate(hit,selectionLookup?text:hint);if(choice){point=choice.point;googleLabel=choice.label;}}
           }
           const options=(hit?.options??hit?.streetOptions??[]).filter(p=>p.placeId).slice(0,3);
           if(!point&&options.length){
@@ -273,7 +293,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
           }
           if(!point){
             const attempts=Math.min((state.address_attempts??0)+1,20);
-            errorCheck(await supabase.from("nave_wa_conversation_states").update({address_attempts:attempts,address_options:parsed?{phase,correction:recoveryAddress(parsed)}:null}).eq("contact_id",contactId),"save_address_attempt");
+            errorCheck(await supabase.from("nave_wa_conversation_states").update({address_attempts:attempts,address_options:parsed&&!selectionLookup?{phase,correction:recoveryAddress(parsed)}:null}).eq("contact_id",contactId),"save_address_attempt");
             const category=hit?.streetOnly?"number_unverified":hit?.label?"route_point_unverified":parsed?"no_number_match":"no_place_match";
             const city=parsed?.city??"Toledo";
             const log=await supabase.rpc("nave_record_address_search_failure",{p_city:city,p_phase:phase,p_reason:category});
@@ -340,13 +360,14 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
         } else {
           try { point=await resolve(message);if(point&&waitingPin)point={...point,label:req[phase+"_label"]}; } catch (_) { return destination ? "Não consegui encontrar o destino. "+destDetails : "Não consegui verificar o ponto agora. Envie outro pino pelo WhatsApp."; }
         }
-        if (!point || !insideTestArea(point.lat,point.lng)) {
+        if (!point || (!point.placeId&&!insideTestArea(point.lat,point.lng))) {
           if(destination) return "Não consegui localizar o destino. "+destDetails+" Nenhuma tarifa foi calculada.";
           return "Não consegui identificar um ponto único e seguro. Toque em 📎 Localização e envie o pino certo. Nenhuma tarifa foi calculada.";
         }
         if(googleEnabled&&addressState)errorCheck(await supabase.from("nave_wa_conversation_states").update({address_options:null}).eq("contact_id",contactId),"clear_address_options");
         const saved=errorCheck(await supabase.from("nave_wa_ride_requests").update({
-          [phase+"_label"]:point.label,[phase+"_lat"]:point.lat,[phase+"_lng"]:point.lng,
+          [phase+"_label"]:point.label,[phase+"_lat"]:point.lat??null,[phase+"_lng"]:point.lng??null,
+          ...clearGoogle(phase),...(point.placeId?{[phase+"_google_place_id"]:point.placeId}:{}),
           [phase+"_confirmed_at"]:null,route_distance_m:null,route_duration_s:null,
           updated_at:new Date(Math.max(Date.now(),(Date.parse(req.updated_at)||0)+1)).toISOString(),
         }).eq("id",req.id).eq("status","draft").select("id,updated_at").single(),"save_pending_point");
@@ -355,7 +376,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
       }
       if (phase === "pickup") {
         errorCheck(await supabase.from("nave_wa_ride_requests").update({
-          pickup_confirmed_at:new Date().toISOString(),updated_at:new Date().toISOString(),
+          pickup_confirmed_at:new Date().toISOString(),...(previous?.placeId?{pickup_google_confirmed_id:previous.placeId}:{}),updated_at:new Date().toISOString(),
         }).eq("id",req.id).eq("status","draft"),"confirm_pickup");
         await updateState(contactId,"awaiting_destination",req.id);
         warm();
@@ -366,14 +387,24 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
         }
         return "✅ Embarque confirmado. Agora digite o endereço ou o nome do destino.";
       }
-      const pickup=fromRow(req,"pickup"),point=previous;
+      let pickup=fromRow(req,"pickup");const point=previous;
+      const usesGoogle=Boolean(pickup?.placeId||point?.placeId);
+      if(pickup?.placeId){
+        if(req.pickup_google_confirmed_id!==pickup.placeId||!googleRoute)return "Ainda precisamos confirmar o embarque. Digite REINICIAR para conferir os locais.";
+        const detail=await fullGooglePoint(pickup.placeId);
+        if(!detail)return "Não consegui reconfirmar o embarque no mapa. Nenhum valor foi calculado.";
+        pickup={...pickup,label:detail.label};
+      }
       let route;
       try {
-        if(!pickup||!point||!insideTestArea(pickup.lat,pickup.lng)||!insideTestArea(point.lat,point.lng))throw Error("Invalid points");
-        try { route=await routeFor(pickup,point); }
-        catch(error) {
-          if(!retryableRoutingError(error)) throw error;
-          route=await routeFor(pickup,point);
+        if(!pickup||!point)throw Error("Invalid points");
+        if(usesGoogle){
+          if(!googleRoute)throw Error("Google Routes unavailable");
+          const eligible=p=>p.placeId?p:{...p,source:"independent"};
+          route=await googleRoute(eligible(pickup),eligible(point));
+        }else{
+          if(!insideTestArea(pickup.lat,pickup.lng)||!insideTestArea(point.lat,point.lng))throw Error("Invalid points");
+          try{route=await routeFor(pickup,point);}catch(error){if(!retryableRoutingError(error))throw error;route=await routeFor(pickup,point);}
         }
         if(!Number.isFinite(route?.distance)||route.distance<100||!Number.isFinite(route.duration)||route.duration<15)
           throw Error("Invalid route");
@@ -397,10 +428,11 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
       }
       const cents=quoteCents(route);
       // Only a fresh, explicitly confirmed quote can become a commercial ride.
-      const commercial = dispatchEnabled && process.env.NAVE_COMMERCIAL_DRIVER_ACCEPTANCE === "true" && paymentReady();
+      const commercial = !usesGoogle && dispatchEnabled && process.env.NAVE_COMMERCIAL_DRIVER_ACCEPTANCE === "true" && paymentReady();
       errorCheck(await supabase.from("nave_wa_ride_requests").update({
         destination_confirmed_at:new Date().toISOString(),
-        route_distance_m:route.distance,route_duration_s:route.duration,
+        route_distance_m:usesGoogle?null:route.distance,route_duration_s:usesGoogle?null:route.duration,
+        ...(usesGoogle?{destination_google_confirmed_id:point.placeId??null,google_quote_until:new Date(Date.now()+10*60*1000).toISOString(),commercial_quote_until:null}:{}),
         fare_quote_cents:cents,quote_is_test_only:true,
         ...(commercial?{commercial_quote_until:new Date(Date.now()+10*60*1000).toISOString()}:{}),
         updated_at:new Date().toISOString(),
@@ -418,7 +450,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
         buttons:[{id:"nave_book_pix_"+req.id,title:"Solicitar com Pix"},{id:"nave_book_card_"+req.id,title:"Solicitar com cartão"}]};
       return summary+
         "\n\nNenhuma corrida foi reservada, nenhum motorista foi chamado e não houve cobrança."+
-        "\nDados de rota: © OpenStreetMap — openstreetmap.org/copyright";
+        (usesGoogle?"\nFonte: Google Maps":"\nDados de rota: © OpenStreetMap — openstreetmap.org/copyright");
     }
     if (state?.step === "awaiting_category") {
       await reset(contactId,state,"Consulta antiga encerrada após atualização");
