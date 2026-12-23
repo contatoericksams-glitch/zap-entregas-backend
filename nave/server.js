@@ -8,7 +8,8 @@ const { createDriverPilot } = require("./driver_pilot");
 const { createFullAiPilot, aiPilotConfigured } = require("./full-ai-pilot");
 
 const { mountCommercialDriver } = require("./commercial-driver");
-const { startCommercialNotices } = require("./commercial-notices");
+const { startCommercialNotices,isRatingCommand,ratePassengerRide } = require("./commercial-notices");
+const {sendDriverCard}=require("./driver-card");
 const {requestReceipt,startReceiptDelivery,processReceiptStatus}=require("./ride-receipt");
 const {createMpService}=require("./mp-service");
 const path = require("node:path");
@@ -141,7 +142,8 @@ async function processWebhook(payload) {
       for (const message of value.messages || []) {
         const from = userPhone(message.from);
         if (!from || !message.id) continue;
-        if (process.env.NAVE_COMMERCIAL_DISPATCH !== "true" && await handleFullAiPilot(from,message,reply=>sendWhatsAppMessage(message.from,reply))) continue;
+        const ratingCommand=message.type==="text"&&isRatingCommand(message.text?.body);
+        if (!ratingCommand&&process.env.NAVE_COMMERCIAL_DISPATCH !== "true" && await handleFullAiPilot(from,message,reply=>sendWhatsAppMessage(message.from,reply))) continue;
 
         const { data: contact, error: contactError } = await supabase
           .from("nave_wa_contacts").upsert(
@@ -165,7 +167,9 @@ async function processWebhook(payload) {
         if (eventError?.code === "23505") continue; // duplicate delivery by Meta
         if (eventError) throw new Error("Could not store WhatsApp event");
 
-        if (message.type==="text" && /^ESQUECER EMAIL\s*$/i.test(String(message.text?.body||"").trim())) {
+        if (ratingCommand) {
+          await sendWhatsAppMessage(message.from,await ratePassengerRide(supabase,contactId,message.text?.body));
+        } else if (message.type==="text" && /^ESQUECER EMAIL\s*$/i.test(String(message.text?.body||"").trim())) {
           await mp.forgetEmail(contactId);
           await sendWhatsAppMessage(message.from,"Removi o e-mail salvo para novas cobranças.");
         } else if (mp.enabled() && message.type==="text" && /^PAGAR\s*$/i.test(String(message.text?.body||"").trim())) {
@@ -223,7 +227,8 @@ async function boot() {
     void mp.testProbe().then(status=>console.log("NAVE Mercado Pago connection: "+status));
     mp.start();
     if (canReceive() && process.env.NAVE_COMMERCIAL_DISPATCH === "true") {
-      startCommercialNotices(supabase,sendWhatsAppMessage,mp.enabled()?mp.paymentLink:undefined);
+      startCommercialNotices(supabase,sendWhatsAppMessage,mp.enabled()?mp.paymentLink:undefined,
+        (to,caption,photo)=>sendDriverCard(config,to,caption,photo,sendWhatsAppMessage));
       if (process.env.NAVE_RIDE_RECEIPTS === "true") startReceiptDelivery(supabase,config);
     }
     if(typeof probePublicRoute==="function") {
