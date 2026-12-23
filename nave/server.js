@@ -9,6 +9,7 @@ const { createFullAiPilot, aiPilotConfigured } = require("./full-ai-pilot");
 
 const { mountCommercialDriver } = require("./commercial-driver");
 const { startCommercialNotices } = require("./commercial-notices");
+const {requestReceipt,startReceiptDelivery}=require("./ride-receipt");
 const path = require("node:path");
 const app = express();
 // Páginas públicas de privacidade e exclusão de dados da NAVE.
@@ -156,7 +157,10 @@ async function processWebhook(payload) {
         if (eventError?.code === "23505") continue; // duplicate delivery by Meta
         if (eventError) throw new Error("Could not store WhatsApp event");
 
-        if (message.type === "text" || message.type === "location" || message.type === "interactive") {
+        if (process.env.NAVE_COMMERCIAL_DISPATCH === "true" && process.env.NAVE_RIDE_RECEIPTS === "true" &&
+            message.type === "text" && /^RECIBO\s*$/i.test(String(message.text?.body||"").trim())) {
+          await requestReceipt(supabase,config,contactId,message.from,sendWhatsAppMessage);
+        } else if (message.type === "text" || message.type === "location" || message.type === "interactive") {
           const passengerButton = message.type === "interactive" &&
             /^(?:nave_point_(?:yes|no)_[a-f0-9]{24}|nave_lugar_[a-f0-9]{14}_\d{1,5}|nave_book_[0-9a-f-]{36})$/.test(message.interactive?.button_reply?.id||"");
           const pilotReply = process.env.NAVE_COMMERCIAL_DISPATCH !== "true" && (message.type === "text" || (message.type === "interactive" && !passengerButton))
@@ -203,7 +207,10 @@ async function boot() {
   }
   app.listen(config.port, "0.0.0.0", () => {
     console.log("NAVE WhatsApp server ready");
-    if (canReceive() && process.env.NAVE_COMMERCIAL_DISPATCH === "true") startCommercialNotices(supabase,sendWhatsAppMessage);
+    if (canReceive() && process.env.NAVE_COMMERCIAL_DISPATCH === "true") {
+      startCommercialNotices(supabase,sendWhatsAppMessage);
+      if (process.env.NAVE_RIDE_RECEIPTS === "true") startReceiptDelivery(supabase,config);
+    }
     if(typeof probePublicRoute==="function") {
       void probePublicRoute().then(status=>{publicRouteProbe=status;});
     }
@@ -213,5 +220,6 @@ boot().catch(() => {
   console.error("NAVE quote deployment prerequisites failed");
   process.exitCode=1;
 });
+
 
 
