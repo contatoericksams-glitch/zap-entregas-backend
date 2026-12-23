@@ -90,7 +90,7 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
     }
     if(rate.size>300)return false;
     for(const key of [k,glob]){
-      const a=attempts.get(key)||{count:0,until:Date.now()+10*60*1000};a.count++;rate.set(key,a);
+      const a=rate.get(key)||{count:0,until:Date.now()+10*60*1000};a.count++;rate.set(key,a);
     }
     return true;
   }
@@ -148,8 +148,8 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
     return accepted();
   },{post:true}));
   app.post("/central/api/senha/redefinir",route(async(req,res)=>{
-    const {code,password}=req.body||{};
-    if(!UUID.test(typeof code==="string"?code:"")||typeof password!=="string"||password.length<12||Buffer.byteLength(password,"utf8")>72)return res.sendStatus(400);
+    const {code,password,totp}=req.body||{};
+    if(!UUID.test(typeof code==="string"?code:"")||typeof password!=="string"||password.length<12||Buffer.byteLength(password,"utf8")>72||typeof totp!=="string"||!/^\d{6}$/.test(totp))return res.sendStatus(400);
     const verifier=recoveryCookie(req),proof=OPAQUE.test(verifier||"")?recovery.get(sha(verifier)):null;
     if(!proof||proof.until<=Date.now())return res.sendStatus(401);
     // Single use even if the provider fails; request a fresh email if needed.
@@ -157,18 +157,37 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
     const response=await authCall("token?grant_type=pkce","POST",{auth_code:code,code_verifier:verifier});
     if(!response.ok)return res.sendStatus(response.status>=500?503:401);
     const data=await response.json(), token=data?.access_token;
-    if(typeof token!=="string"||!data.user||data.user.id!==proof.user)return res.sendStatus(401);
+    if(typeof token!=="string"||!data.user||data.user.id!==proof.user||typeof data.refresh_token!=="string")return res.sendStatus(401);
+    let recoveryClient;
     try{
       const user=read(await db.auth.getUser(token))?.user;
       if(!user?.email_confirmed_at||user.is_anonymous||user.id!==proof.user||!(await isMember(user.id)))return res.sendStatus(401);
-      const updated=await authCall("user","PUT",{password},token);
+      // Recovery starts at AAL1. Verify an already-enrolled TOTP factor in
+      // this exact recovery session; never enroll or remove a factor here.
+      recoveryClient=clientFactory(env.SUPABASE_URL,env.SUPABASE_PUBLISHABLE_KEY||env.SUPABASE_ANON_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},global:{fetch:cappedFetch}});
+      const restored=await recoveryClient.auth.setSession({access_token:token,refresh_token:data.refresh_token});
+      if(restored.error||restored.data?.user?.id!==proof.user)return res.sendStatus(401);
+      const factors=(read(await recoveryClient.auth.mfa.listFactors())?.totp||[]).filter(f=>f.status==="verified"&&UUID.test(f.id));
+      // The current Central operator has one enrolled factor. For multiple
+      // verified factors, require a dedicated safe factor-selection workflow.
+      if(factors.length!==1)return res.status(409).json({error:"Autenticador não único. Procure o responsável pela conta."});
+      const verified=await recoveryClient.auth.mfa.challengeAndVerify({factorId:factors[0].id,code:totp});
+      if(verified.error)return res.sendStatus(verified.error.status>=500?503:401);
+      const levels=read(await recoveryClient.auth.mfa.getAuthenticatorAssuranceLevel());
+      const elevated=read(await recoveryClient.auth.getSession())?.session?.access_token;
+      if(levels?.currentLevel!=="aal2"||typeof elevated!=="string")return res.sendStatus(401);
+      const elevatedUser=read(await db.auth.getUser(elevated))?.user;
+      if(elevatedUser?.id!==proof.user||elevatedUser.is_anonymous||!elevatedUser.email_confirmed_at||!(await isMember(proof.user)))return res.sendStatus(401);
+      // GoTrue itself enforces AAL2 on password change. Do not call the
+      // Central authorization RPC: it additionally requires a password login.
+      const updated=await authCall("user","PUT",{password},elevated);
       if(!updated.ok)return res.sendStatus(updated.status>=500?503:422);
       // No Central session or MFA change. Invalidate outstanding Central sessions
       // and sign out recovery session; login and MFA must be repeated.
       for(const [key,value] of sessions)if(value.user===user.id)sessions.delete(key);
       remove(req,res);
       return res.json({updated:true});
-    }finally{await authCall("logout?scope=local","POST",{},token).catch(()=>{});}
+    }finally{if(recoveryClient)try{await recoveryClient.auth.signOut({scope:"local"});}catch{} await authCall("logout?scope=local","POST",{},token).catch(()=>{});}
   },{post:true}));
 
   app.post("/central/api/entrar",route(async(req,res)=>{
