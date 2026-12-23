@@ -83,7 +83,7 @@ function checked(r) { if(r.error) throw Error("Receipt database operation failed
 const timed=q=>q.abortSignal(AbortSignal.timeout(8000));
 async function requestReceipt(db,config,contactId,to,sendText) {
   const rows=checked(await timed(db.rpc("nave_receipt_for_passenger",{p_contact:contactId})));
-  if(!rows?.length) {await sendText(to,"O recibo da sua última corrida ainda não está disponível. Ele é emitido após a conclusão da viagem e a confirmação do Pix pela central.");return;}
+  if(!rows?.length) {await sendText(to,"O recibo da sua última corrida ainda não está disponível. Ele é emitido após a conclusão da viagem e a confirmação do pagamento.");return;}
   const receipt=rows[0];
   await sendReceiptPdf(config,to,receipt);
 }
