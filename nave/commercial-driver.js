@@ -110,7 +110,12 @@ function mountCommercialDriver(app, db, env = process.env) {
         .eq("accepted_driver_id",id).eq("quote_is_test_only",false)
         .in("status",["accepted","arriving","in_progress"]).maybeSingle()),
     ]);
-    return res.json({tripGpsEnabled:env.NAVE_COMMERCIAL_TRIP_GPS === "true",dispatchEnabled:env.NAVE_COMMERCIAL_DISPATCH === 'true',driverCode:p.driver_code,vehicles:read(vehicleRows),offers:read(offerRows),ride:read(activeRide)});
+    const ride=read(activeRide);
+    if(ride){
+      ride.paymentConfirmed=Boolean(read(await timed(db.rpc("nave_prepaid_confirmed",{p_ride:ride.id}))));
+      if(ride.status==="accepted"&&!ride.paymentConfirmed){ride.pickup_label=null;ride.destination_label=null;}
+    }
+    return res.json({tripGpsEnabled:env.NAVE_COMMERCIAL_TRIP_GPS === "true",dispatchEnabled:env.NAVE_COMMERCIAL_DISPATCH === 'true',driverCode:p.driver_code,vehicles:read(vehicleRows),offers:read(offerRows),ride});
   }));
 
   app.post("/api/motorista/disponibilidade", protect(async (req,res,id) => {

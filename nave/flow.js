@@ -70,7 +70,7 @@ function retryableRoutingError(error) {
   return error?.name==="TimeoutError" || error?.name==="AbortError" ||
     error instanceof TypeError || [408,429,500,502,503,504].includes(error?.routingStatus);
 }
-function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRoute, warm=warmRouting}={}) {
+function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRoute, warm=warmRouting,paymentReady=()=>false}={}) {
   async function updateState(contactId, step, requestId) {
     errorCheck(await supabase.from("nave_wa_conversation_states").upsert({
       contact_id: contactId, request_id: requestId || null, step,
@@ -112,21 +112,24 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
     const text = message.type === "text" ? clean(message.text?.body) : "";
     const cmd = simple(text);
     const dispatchEnabled = process.env.NAVE_COMMERCIAL_DISPATCH === "true";
-    const code = /^nave_book_([0-9a-f-]{36})$/i.exec(message.interactive?.button_reply?.id||"")?.[1] ||
-      /^pedir ([0-9a-f-]{36})$/i.exec(cmd)?.[1];
-    if (code && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(code)) {
-      if (!dispatchEnabled) return "A NAVE ainda não está recebendo pedidos de corrida por aqui.";
-      const r=await supabase.rpc("nave_dispatch_commercial",{p_contact:contactId,p_ride:code})
+    const requestMatch = /^nave_book_(pix|card)_([0-9a-f-]{36})$/i.exec(message.interactive?.button_reply?.id||"") ||
+      /^pedir (pix|cartao) ([0-9a-f-]{36})$/i.exec(cmd);
+    if (requestMatch) {
+      const code=requestMatch[2], method=requestMatch[1].toLowerCase()==="pix"?"PIX":"CARD";
+      if (!dispatchEnabled || !paymentReady()) return "A NAVE ainda não está recebendo pedidos de corrida por aqui.";
+      const r=await supabase.rpc("nave_dispatch_prepaid",{p_contact:contactId,p_ride:code,p_method:method})
         .abortSignal(AbortSignal.timeout(8000));
-      errorCheck(r,"dispatch_commercial");
+      errorCheck(r,"dispatch_prepaid");
       return ({
-        sent:"Pedido enviado aos motoristas disponíveis. Te aviso quando alguém aceitar. Por enquanto, não faça nenhum pagamento.",
-        already:"Você já confirmou esta corrida. Não abri outro pedido.",
+        sent:"Solicitação recebida! Vou reservar um motorista. Assim que alguém aceitar, envio o link para você pagar antecipadamente. A Nave só sai depois da confirmação.",
+        already:"Você já confirmou esta corrida. Não abri outro pedido. Escreva PAGAR para recuperar o link.",
         active:"Você já tem uma corrida em andamento. Não abri outro pedido.",
-        no_driver:"Não encontrei motorista disponível agora. Nenhuma corrida foi aberta. Você pode tentar novamente enquanto a cotação estiver válida.",
-        invalid:"Essa cotação não está mais disponível. Mande *COTAR* para calcular outra.",
-      })[r.data] || "Não confirmei esse pedido. Consulte a central antes de tentar de novo.";
+        no_driver:"Não encontrei motorista disponível agora. Nenhuma cobrança foi criada.",
+        invalid:"Essa cotação não está mais disponível. Mande COTAR para calcular outra.",
+      })[r.data] || "Não confirmei esse pedido. Consulte a central.";
     }
+    if(/^nave_book_[0-9a-f-]{36}$/i.test(message.interactive?.button_reply?.id||"")||/^pedir [0-9a-f-]{36}$/i.test(cmd))
+      return "Precisamos da sua escolha de pagamento antecipado. Envie COTAR e escolha Pix ou cartão na confirmação.";
     if (cmd === "cancelar" && dispatchEnabled) {
       const r=await supabase.rpc("nave_cancel_dispatch",{p_contact:contactId}).abortSignal(AbortSignal.timeout(8000));
       errorCheck(r,"cancel_dispatch");
@@ -354,7 +357,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
       }
       const cents=quoteCents(route);
       // Only a fresh, explicitly confirmed quote can become a commercial ride.
-      const commercial = dispatchEnabled && process.env.NAVE_COMMERCIAL_DRIVER_ACCEPTANCE === "true";
+      const commercial = dispatchEnabled && process.env.NAVE_COMMERCIAL_DRIVER_ACCEPTANCE === "true" && paymentReady();
       errorCheck(await supabase.from("nave_wa_ride_requests").update({
         destination_confirmed_at:new Date().toISOString(),
         route_distance_m:route.distance,route_duration_s:route.duration,
@@ -369,10 +372,10 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
         Math.max(1,Math.round(route.duration/60))+" min"+
         "\n💰 "+(commercial?"Valor":"Estimativa")+": *"+brl.format(cents/100)+"*";
       if (commercial) return {kind:"commercial_quote",text:summary+
-        "\n\nO pagamento será informado depois que um motorista aceitar. Só confirme se quiser chamar uma corrida real. A cotação vale por 10 minutos."+
-        "\n\nToque em *Pedir corrida* ou responda PEDIR "+req.id+
+        "\n\nEscolha o pagamento antecipado. Depois que um motorista aceitar, você recebe o link e a Nave só sai após a confirmação. Não pague diretamente ao motorista. Cotação válida por 10 minutos."+
+        "\n\nToque em uma opção ou escreva PEDIR PIX "+req.id+" / PEDIR CARTAO "+req.id+
         "\nRota: © OpenStreetMap — openstreetmap.org/copyright",
-        buttons:[{id:"nave_book_"+req.id,title:"Pedir corrida"}]};
+        buttons:[{id:"nave_book_pix_"+req.id,title:"Solicitar com Pix"},{id:"nave_book_card_"+req.id,title:"Solicitar com cartão"}]};
       return summary+
         "\n\nNenhuma corrida foi reservada, nenhum motorista foi chamado e não houve cobrança."+
         "\nDados de rota: © OpenStreetMap — openstreetmap.org/copyright";

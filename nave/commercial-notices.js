@@ -9,7 +9,7 @@ function startCommercialNotices(db, send, paymentLink) {
   }
   async function deliver(event) {
     const r = checked(await timed(db.from("nave_wa_ride_requests")
-      .select("status,passenger_contact_id,accepted_driver_id,accepted_vehicle_id")
+      .select("status,passenger_contact_id,accepted_driver_id,accepted_vehicle_id,cancellation_reason")
       .eq("id",event.ride_id).eq("quote_is_test_only",false).single()));
     const canSend = event.kind === "expired" ? r.status === "expired" :
       ["accepted","arriving","in_progress","completed"].includes(r.status);
@@ -18,6 +18,12 @@ function startCommercialNotices(db, send, paymentLink) {
         .select("phone_e164").eq("id",r.passenger_contact_id).single()));
       if (!/^\+[1-9][0-9]{7,14}$/.test(contact?.phone_e164||"")) throw new Error("Invalid assigned recipient");
       let message = "Nenhum motorista aceitou a tempo. Nenhuma viagem foi iniciada. Se quiser, mande COTAR para tentar de novo.";
+      if(event.kind==="expired"&&r.cancellation_reason==="Pagamento não confirmado no prazo")message="O prazo de pagamento terminou sem confirmação. Sua reserva foi liberada. Se precisar de outra corrida, mande COTAR.";
+      if(event.kind==="payment_confirmed"){
+        const paid=checked(await timed(db.rpc("nave_prepaid_confirmed",{p_ride:event.ride_id})));
+        if(!paid){checked(await timed(db.from("nave_commercial_notices").update({delivered_at:new Date().toISOString()}).eq("id",event.notice_id).eq("leased_until",event.lease)));return;}
+        message=r.status==="accepted"?"✅ Pagamento confirmado! Sua Nave está liberada para sair. Não é necessário pagar nada ao motorista.":"✅ Pagamento da sua corrida confirmado. Não é necessário pagar nada ao motorista.";
+      }
       if (event.kind === "arriving") message = "A sua Nave chegou. Confira a placa antes de embarcar.";
       if (event.kind === "accepted") {
         const [driver,vehicle] = await Promise.all([
@@ -27,7 +33,7 @@ function startCommercialNotices(db, send, paymentLink) {
         ]);
         const car = checked(vehicle), name = checked(driver)?.display_name?.trim();
         if (!car?.plate) throw new Error("Vehicle identity missing");
-        message = "Uma Nave aceitou sua corrida.\n\nMotorista: "+(name||"Motorista NAVE")+
+        message = "Uma Nave foi reservada para você.\n\nMotorista: "+(name||"Motorista NAVE")+
           "\nVeículo: "+car.make+" "+car.model+"\nPlaca: "+car.plate+
           "\n\nConfira a placa antes de embarcar.";
         if(paymentLink) {
