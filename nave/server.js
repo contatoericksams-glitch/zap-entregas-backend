@@ -5,6 +5,7 @@ const crypto = require("node:crypto");
 const { createClient } = require("@supabase/supabase-js");
 const { createPassengerFlow,probePublicRoute,liveGoogleConfigured } = require("./flow");
 const { createDriverPilot } = require("./driver_pilot");
+const { liveAiIntakeConfigured } = require("./live-ai-intake");
 const { createFullAiPilot, aiPilotConfigured } = require("./full-ai-pilot");
 
 const { mountCommercialDriver } = require("./commercial-driver");
@@ -56,6 +57,7 @@ app.get("/healthz", (_req, res) => res.status(200).json({
   quoteMode: "primeira-classe-confirmed-pins", addressSuggestions:"local-2026-12", addressPinFallback:true, cnefeAddressIndex:true, destinationInput:"address-or-place", routingRetry:true, publicRouteProbe,
   commercialRidesEnabled: canReceive() && process.env.NAVE_COMMERCIAL_DISPATCH === "true",
   aiPilotConfigured: aiPilotConfigured(process.env),
+  liveAiIntakeConfigured: liveAiIntakeConfigured(process.env),
   googleLiveLookupConfigured: typeof liveGoogleConfigured==='function'&&liveGoogleConfigured(process.env),
   mercadoPagoConnection:mp.probe(),mercadoPagoEnabled:mp.enabled(),mercadoPagoProduction:mp.liveStatus(),
 }));

@@ -8,6 +8,7 @@ const { catalog } = require("./local-address");
 const { publicPlaceSearch, addressQuery, publicQuery, reverseGeocode, googlePlaceDetails } = require("./public-place-search");
 const {intakeText,publicNameAllowed,recoveryAddress,composeDistrict}=require("./live-address-intake");
 const {createGoogleRouteClient,googleRouteConfigured}=require("./google-route");
+const {createLiveAiIntake}=require("./live-ai-intake");
 const { createHash } = require("node:crypto");
 const locks = new Map();
 const googleCredit="\nFonte: Google Maps";
@@ -70,7 +71,11 @@ function retryableRoutingError(error) {
   return error?.name==="TimeoutError" || error?.name==="AbortError" ||
     error instanceof TypeError || [408,429,500,502,503,504].includes(error?.routingStatus);
 }
-function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRoute, warm=warmRouting,paymentReady=()=>false,googleEnv=process.env,googleFetch=globalThis.fetch}={}) {
+function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRoute, warm=warmRouting,paymentReady=()=>false,googleEnv=process.env,googleFetch=globalThis.fetch,aiEnv=process.env,aiFetch=globalThis.fetch}={}) {
+  const aiIntake=createLiveAiIntake({env:aiEnv,fetcher:aiFetch,reserveCall:async(max)=>{
+    const result=await supabase.rpc("nave_reserve_live_ai_call",{p_limit:max}).abortSignal(AbortSignal.timeout(1500));
+    return !result.error&&result.data===true;
+  }});
   const googleKey=googleEnv.NAVE_GOOGLE_PLACES_API_KEY;
   const googleEnabled=liveGoogleConfigured(googleEnv);
   const googleRoute=googleEnabled&&googleRouteConfigured(googleEnv)?createGoogleRouteClient({env:googleEnv,fetcher:googleFetch}):null;
@@ -124,10 +129,10 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
     errorCheck(r, "get_request");
     return r.data;
   }
-  async function handle(contactId, message) {
+  async function handle(contactId, message, allowAi=true) {
     const text = message.type === "text" ? clean(message.text?.body) : "";
     const cmd = simple(text);
-    const intake=intakeText(text);
+    let intake=intakeText(text);
     const verbalControl=/^(?:sim|nao|confirmar|corrigir|confirmo|pode confirmar|esta certo|ta certo)[.!]*$/.test(cmd);
     const dispatchEnabled = process.env.NAVE_COMMERCIAL_DISPATCH === "true";
     const requestMatch = /^nave_book_(pix|card)_([0-9a-f-]{36})$/i.exec(message.interactive?.button_reply?.id||"") ||
@@ -172,13 +177,23 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
       if (!routeFor) return "NAVE ⚡ Não há cotação disponível no momento.";
       return start(contactId,state);
     }
+    if(aiIntake&&allowAi&&message.type==="text"&&!verbalControl){
+      const understood=await aiIntake({raw:text,contactId,stage:state?.step??"idle",known:intake,
+        validateAddress:value=>Boolean(addressQuery(value)||publicQuery(value,publicNameAllowed(value)))});
+      if(understood)intake={...intake,...understood};
+    }
+    if(aiIntake&&intake.greeting&&(!state||state.step==="idle")){
+      if(!routeFor)return "Olá! No momento, não consigo calcular o valor da corrida.";
+      await start(contactId,state);
+      return "Olá! De onde você vai sair? "+locationRequest;
+    }
     if((!state||state.step==="idle")&&(intake.pickup||intake.destination)){
       if(!routeFor)return "NAVE ⚡ Não há cotação disponível no momento.";
       const desired=intake.destination;
       const held=desired&&(addressQuery(desired)||publicQuery(desired,publicNameAllowed(desired)))?
         deferredDestinationPrefix+statedAddress(desired):null;
       await start(contactId,state,held);
-      return intake.pickup?handle(contactId,{type:"text",text:{body:intake.pickup}}):"Claro! De onde você vai sair? "+locationRequest;
+      return intake.pickup?handle(contactId,{type:"text",text:{body:intake.pickup}},false):"Claro! De onde você vai sair? "+locationRequest;
     }
     if (state?.step === "awaiting_pickup" || state?.step === "awaiting_destination") {
       const req = await loadRequest(state, contactId);
@@ -383,7 +398,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
         const held=String(req.destination_label??"");
         if(held.startsWith(deferredDestinationPrefix)&&req.destination_lat==null&&req.destination_lng==null){
           const hint=held.slice(deferredDestinationPrefix.length);
-          if(addressQuery(hint)||publicQuery(hint,publicNameAllowed(hint)))return handle(contactId,{type:"text",text:{body:hint}});
+          if(addressQuery(hint)||publicQuery(hint,publicNameAllowed(hint)))return handle(contactId,{type:"text",text:{body:hint}},false);
         }
         return "✅ Embarque confirmado. Agora digite o endereço ou o nome do destino.";
       }
