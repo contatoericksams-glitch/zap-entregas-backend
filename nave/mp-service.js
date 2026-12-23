@@ -14,7 +14,7 @@ function createMpService(db,env=process.env,fetcher=fetch){
   const liveSecret=env.MERCADO_PAGO_WEBHOOK_SECRET||"";
   const testSecret=env.MERCADO_PAGO_TEST_WEBHOOK_SECRET||"";
   const expectedApp=env.MERCADO_PAGO_EXPECTED_APP_ID||"";
-  const enabled=()=>Boolean(db&&env.NAVE_COMMERCIAL_DISPATCH==="true"&&env.NAVE_MP_PAYMENTS==="true"&&
+  const enabled=()=>Boolean(db&&env.NAVE_COMMERCIAL_DISPATCH==="true"&&env.NAVE_MP_PAYMENTS==="true"&&env.NAVE_MP_ALLOW_CARD==="true"&&
     liveToken&&liveSecret&&expectedApp&&!liveToken.startsWith("TEST-")&&liveToken!==testToken);
   const allowCard=()=>env.NAVE_MP_ALLOW_CARD==="true";
   const emailKey=/^[a-f0-9]{64}$/i.test(env.NAVE_MP_EMAIL_KEY||"")?Buffer.from(env.NAVE_MP_EMAIL_KEY,"hex"):null;
@@ -65,7 +65,7 @@ function createMpService(db,env=process.env,fetcher=fetch){
     if(!p)return "Não encontrei uma corrida sua pronta para pagamento.";
     if(p.st==="paid")return "O pagamento da sua corrida já foi confirmado.";
     if(p.st!=="pending"||!uuid.test(p.link_token||""))return "O pagamento precisa de revisão pela central. Não faça outro Pix.";
-    return "Sua corrida: R$ "+money(Number(p.amount_cents)).replace(".",",")+".\nPague com segurança: "+BASE+"/pagamento/"+p.link_token+"\nApós o pagamento, a NAVE verifica a confirmação automaticamente.";
+    return "Sua corrida: R$ "+money(Number(p.amount_cents)).replace(".",",")+".\nPague com segurança: "+BASE+"/pagamento/"+p.link_token+"\nSeu motorista só poderá sair quando a NAVE confirmar automaticamente o pagamento. Não pague diretamente ao motorista.";
   }
   async function loadLink(token) {
     const o=checked(await timed(db.from("nave_mp_orders").select("*").eq("link_token",token).maybeSingle()));
@@ -74,7 +74,7 @@ function createMpService(db,env=process.env,fetcher=fetch){
     const r=checked(await timed(db.from("nave_wa_ride_requests").select("status,quote_is_test_only,fare_quote_cents,passenger_contact_id").eq("id",o.ride_id).maybeSingle()));
     if(!r||r.quote_is_test_only!==false||!["accepted","arriving","in_progress","completed"].includes(r.status)||Number(r.fare_quote_cents)!==Number(o.amount_cents))return null;
     const existing=checked(await timed(db.from("nave_wa_payment_reconciliations").select("ride_id").eq("ride_id",o.ride_id).maybeSingle()));
-    if(existing)return {...o,status:"paid"};
+    if(existing){const paid=checked(await timed(db.rpc("nave_prepaid_confirmed",{p_ride:o.ride_id})));return {...o,status:paid?"paid":"review"};}
     if(Date.now()-Date.parse(o.created_at)>24*3600000)return {...o,status:"expired"};
     return {...o,passenger_contact_id:r.passenger_contact_id};
   }
@@ -116,14 +116,12 @@ function createMpService(db,env=process.env,fetcher=fetch){
         const email=req.body.reuse==="1"?await savedEmail(o.passenger_contact_id):req.body.email.trim().toLowerCase();
         if(!emailValid(email))return page(res,400,"E-mail indisponível","<p>Volte e informe seu e-mail.</p>");
         const hash=crypto.createHmac("sha256",liveSecret).update(o.link_token+"|"+email).digest("hex");
-        if(!o.email_hash){
-          const won=checked(await timed(db.from("nave_mp_orders").update({email_hash:hash}).eq("ride_id",o.ride_id).is("email_hash",null).eq("status","pending").select("*").maybeSingle()));
-          o=won?{...won,passenger_contact_id:o.passenger_contact_id}:await loadLink(req.params.token);
-        }
-        if(!o||o.status!=="pending"||o.email_hash!==hash)return page(res,409,"Já existe uma tentativa","<p>Use o mesmo e-mail informado anteriormente ou consulte a central.</p>");
+        const claimed=checked(await timed(db.rpc("nave_mp_claim_checkout",{p_token:o.link_token,p_hash:hash})));
+        if(!claimed?.length)return page(res,409,"Reserva indisponível","<p>Use o mesmo e-mail ou peça uma nova cotação à NAVE. Não faça transferências avulsas.</p>");
+        o={...claimed[0],passenger_contact_id:o.passenger_contact_id};
         if(o.mp_order_id){const url=cleanUrl(o.checkout_url,o.mp_order_id);return url?res.redirect(303,url):res.sendStatus(503);}
         const mp=client(),available=await mp.methods();
-        const params={reference:o.external_reference,amount:Number(o.amount_cents),email,allowCard:o.allow_card,available};
+        const params={reference:o.external_reference,amount:Number(o.amount_cents),email,allowCard:o.allow_card,choice:o.payment_choice,available};
         const result=inspectCreated(await mp.create(params,o.link_token),{...params,test:false,expectedApp});
         checked(await timed(db.from("nave_mp_orders").update({mp_order_id:result.id,checkout_url:result.url,mp_user_id:result.userId,mp_app_id:result.appId}).eq("ride_id",o.ride_id).eq("status","pending").is("mp_order_id",null)));
         if(req.body.remember==="1"&&req.body.reuse!=="1")await rememberEmail(o.passenger_contact_id,email);
