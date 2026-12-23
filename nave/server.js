@@ -9,6 +9,7 @@ const { createFullAiPilot, aiPilotConfigured } = require("./full-ai-pilot");
 
 const { mountCommercialDriver } = require("./commercial-driver");
 const { mountCentral } = require("./central");
+const { mountDriverOnboarding } = require("./driver-onboarding");
 const { startCommercialNotices,isRatingCommand,ratePassengerRide } = require("./commercial-notices");
 const {sendDriverCard}=require("./driver-card");
 const {requestReceipt,startReceiptDelivery,processReceiptStatus}=require("./ride-receipt");
@@ -43,6 +44,7 @@ app.use(express.json({
 
 mountCommercialDriver(app, supabase);
 mountCentral(app, supabase);
+const onboarding=mountDriverOnboarding(app,supabase);
 const mp=createMpService(supabase);mp.mount(app);
 
 const clientReady = () => Boolean(supabase && config.verifyToken && config.appSecret && config.phoneNumberId && config.accessToken);
@@ -60,6 +62,7 @@ app.get("/healthz", (_req, res) => res.status(200).json({
   commercialRidesEnabled: canReceive() && process.env.NAVE_COMMERCIAL_DISPATCH === "true",
   aiPilotConfigured: aiPilotConfigured(process.env),
   googleLiveLookupConfigured: typeof liveGoogleConfigured==='function'&&liveGoogleConfigured(process.env),
+  driverOnboardingStatus:onboarding.health(),
   mercadoPagoConnection:mp.probe(),mercadoPagoEnabled:mp.enabled(),mercadoPagoProduction:mp.liveStatus(),
 }));
 
@@ -145,6 +148,7 @@ async function processWebhook(payload) {
       for (const message of value.messages || []) {
         const from = userPhone(message.from);
         if (!from || !message.id) continue;
+        if(await onboarding.consumeWhatsApp(from,message)) continue;
         const ratingCommand=message.type==="text"&&isRatingCommand(message.text?.body);
         if (!ratingCommand&&process.env.NAVE_COMMERCIAL_DISPATCH !== "true" && await handleFullAiPilot(from,message,reply=>sendWhatsAppMessage(message.from,reply))) continue;
 
