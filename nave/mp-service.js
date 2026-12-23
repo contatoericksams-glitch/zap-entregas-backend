@@ -48,13 +48,14 @@ function createMpService(db,env=process.env,fetcher=fetch){
       if(!Array.isArray(methods)){probe="provider_validation_pending";return probe;}
       const pixListed=methods.some(m=>m.id==="pix");
       probe=pixListed?"authenticated_pix_listed":"authenticated_pix_not_listed";
-      if(env.NAVE_MP_SANDBOX_PROBE!=="true")return probe;
+      if(env.NAVE_MP_SANDBOX_PROBE!=="webhook"||!testSecret||!testToken.startsWith("TEST-"))return probe;
       // Stable idempotency key; one unpaid sandbox checkout order only. No live ride association.
-      const params={reference:"nave-sandbox-20261223-v1",amount:100,email:"nave-sandbox@example.com",available:methods};
-      const raw=await t.sandboxCreate(params,"bc30fbb3-9db6-43f1-a820-8d6bfd199e50");
+      const params={reference:"nave-sandbox-20261223-webhook-v2",amount:100,email:"nave-sandbox@example.com",available:methods};
+      const raw=await t.sandboxCreate(params,"c58644fd-9a64-43ef-8eca-fc19f8d6c631");
       const ref=inspectCreated(raw,{...params,test:true});
       const reread=await t.get(ref.id);
       if(reread.id!==ref.id||reread.external_reference!==params.reference||reread.status!=="created")throw Error("sandbox read mismatch");
+      console.log("NAVE MP sandbox order verified: "+ref.id);
       probe=pixListed?"sandbox_order_created_and_verified":"sandbox_order_verified_pix_not_listed";return probe;
     }catch(e){probe=e.httpStatus?"provider_http_"+e.httpStatus:"provider_validation_pending";return probe;}
   }
@@ -135,7 +136,7 @@ function createMpService(db,env=process.env,fetcher=fetch){
       const secret=isTest?testSecret:liveSecret;
       if(!verifySignature({signature:req.get("x-signature"),requestId:req.get("x-request-id"),dataId:id,secret}))return res.sendStatus(403);
       try{
-        if(isTest){if(!testToken)return res.sendStatus(503);await makeClient(testToken,fetcher).get(id);return res.sendStatus(200);}
+        if(isTest){if(!testToken||req.body?.live_mode!==false)return res.sendStatus(403);const order=await makeClient(testToken,fetcher).get(id);if(order.id!==id)return res.sendStatus(503);console.log("NAVE MP signed sandbox webhook verified: "+id);return res.sendStatus(200);}
         if(!enabled()||req.body?.live_mode!==true)return res.sendStatus(403);
         await reconcile(id);return res.sendStatus(200);
       }catch{return res.sendStatus(503);}
