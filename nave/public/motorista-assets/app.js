@@ -88,7 +88,7 @@ function render() {
   const canShare = model.tripGpsEnabled && ride?.status === "in_progress";
   $("trip-gps").hidden = !canShare;
   if (gpsRide && (!canShare || gpsRide!==ride.id)) stopTripGps();
-  $("ride-status").textContent = ride ? ({accepted:"Você aceitou esta corrida.",arriving:"Chegada registrada. Confirme o local com o passageiro.",in_progress:"Viagem iniciada."})[ride.status] || "" : "";
+  $("ride-status").textContent = ride ? ({accepted:ride.paymentConfirmed?"Pagamento confirmado. Vá ao embarque.":"Reserva aguardando pagamento. Não saia ainda.",arriving:"Chegada registrada. Confirme o local com o passageiro.",in_progress:"Viagem iniciada."})[ride.status] || "" : "";
   $("pickup").textContent = ride?.pickup_label ?? "";
   $("destination").textContent = ride?.destination_label ?? "";
   $("fare").textContent = ride ? price(ride.fare_quote_cents) : "";
@@ -106,7 +106,7 @@ function render() {
       const action = document.createElement("button");
       action.type="button";
       action.textContent=({arriving:"Cheguei ao embarque",in_progress:model.tripGpsEnabled?"Confirmar local e iniciar com GPS":"Confirmar local e iniciar",completed:"Encerrar corrida"})[next];
-      action.disabled=accepting;
+      action.disabled=accepting || (["arriving","in_progress"].includes(next) && !ride.paymentConfirmed);
       action.addEventListener("click",()=>advance(ride.id,next));
       $("ride-action").append(action);
     }
