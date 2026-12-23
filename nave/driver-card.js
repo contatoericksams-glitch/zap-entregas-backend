@@ -6,6 +6,11 @@
 const BUCKET="nave-driver-documents";
 const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const MAX_BYTES=5*1024*1024;
+const IDENTIFICATION_INCOMPLETE="Não consegui enviar a identificação completa. Fale com a Central da NAVE. Não embarque sem conferir a foto e a placa.";
+async function sendIdentificationWarning(to,sendText){
+  await sendText(to,IDENTIFICATION_INCOMPLETE);
+  return {outcome:"identification_incomplete"};
+}
 const timed=q=>q.abortSignal(AbortSignal.timeout(8000));
 const checked=r=>{if(r.error)throw Error("NAVE private profile unavailable");return r.data;};
 
@@ -58,11 +63,12 @@ async function loadApprovedDriverPhoto(db,driverId,encoder=encodeDriverPhoto){
   } catch { console.warn("NAVE approved driver photo unavailable");return null; }
 }
 
-async function sendDriverCard(config,to,caption,photo,sendText,fetchImpl=fetch) {
+async function sendDriverCard(config,to,caption,photo,sendText,appendPayment,verifyPhoto,fetchImpl=fetch) {
   if(!/^[1-9][0-9]{7,14}$/.test(to)||typeof caption!=="string"||!caption)throw Error("Invalid notice recipient");
-  // No usable/approved photo (or an oversized caption): send verified text only.
+  // No usable/approved photo (or an oversized caption): never include identity
+  // as if complete, and never issue a payment link in this fallback.
   if(!photo||!Buffer.isBuffer(photo.jpeg)||photo.jpeg.length>MAX_BYTES||caption.length>1024)
-    return sendText(to,caption);
+    return sendIdentificationWarning(to,sendText);
   const base="https://graph.facebook.com/"+config.graphVersion+"/"+config.phoneNumberId;
   const headers={Authorization:"Bearer "+config.accessToken};
   let mediaId;
@@ -76,9 +82,25 @@ async function sendDriverCard(config,to,caption,photo,sendText,fetchImpl=fetch) 
     mediaId=(await upload.json()).id;
     if(typeof mediaId!=="string"||!/^\d{1,40}$/.test(mediaId))throw Error("Private card upload unconfirmed");
   }catch{
-    // No /messages request has happened yet, so fallback text is safe.
-    return sendText(to,caption);
+    // No /messages request happened yet. No payment link was prepared.
+    return sendIdentificationWarning(to,sendText);
   }
+  // The last approved photo/assignment may have changed during the upload.
+  // If it cannot be confirmed again, never send its media ID or a payment link.
+  try {if(!verifyPhoto||!await verifyPhoto())return sendIdentificationWarning(to,sendText);}
+  catch{return sendIdentificationWarning(to,sendText);}
+  // The verified re-encoded photo has been uploaded successfully. Only now
+  // prepare the central payment link, solely for the image's caption.
+  if(appendPayment){
+    let payment="";
+    try{ payment=String(await appendPayment()||"").trim(); }
+    catch{ payment="Pagamento temporariamente indisponível. Aguarde a Central."; }
+    if(payment && (caption+"\n\n"+payment).length<=1024)caption+="\n\n"+payment;
+    else if(payment && (caption+"\n\nEnvie PAGAR para receber o link da NAVE.").length<=1024)
+      caption+="\n\nEnvie PAGAR para receber o link da NAVE.";
+  }
+  try {if(!await verifyPhoto())return sendIdentificationWarning(to,sendText);}
+  catch{return sendIdentificationWarning(to,sendText);}
   const response=await fetchImpl(base+"/messages",{method:"POST",headers:{...headers,"Content-Type":"application/json"},
     body:JSON.stringify({messaging_product:"whatsapp",recipient_type:"individual",to,type:"image",
       image:{id:mediaId,caption}}),signal:AbortSignal.timeout(15000)});
@@ -86,6 +108,6 @@ async function sendDriverCard(config,to,caption,photo,sendText,fetchImpl=fetch) 
   // If the POST's response was ambiguous, do not send a duplicate text/card.
   const id=(await response.json()).messages?.[0]?.id;
   if(typeof id!=="string"||!id||id.length>250)throw Error("NAVE driver card acceptance unconfirmed");
-  return id;
+  return {outcome:"accepted",messageId:id};
 }
-module.exports={encodeDriverPhoto,loadApprovedDriverPhoto,sendDriverCard};
+module.exports={encodeDriverPhoto,loadApprovedDriverPhoto,sendDriverCard,sendIdentificationWarning};
