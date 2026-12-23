@@ -391,7 +391,7 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
     const maskEmail=email=>{const [local,domain]=String(email||"").split("@");return domain?local.slice(0,1)+"•••@"+domain:"—";};
     const maskPhone=phone=>phone?"+••••••"+String(phone).slice(-4):"—";
     return respond(res,list.map(r=>({id:r.id,full_name:r.full_name,email_masked:maskEmail(r.email),phone_masked:maskPhone(r.phone_e164||r.declared_phone_e164),
-      status:Date.parse(r.expires_at)<=Date.now()?"expired":r.status,pre_registration:Boolean(r.email_first&&r.email_verified_at&&!r.whatsapp_verified_at),created_at:r.created_at,whatsapp_verified:Boolean(r.whatsapp_verified_at),
+      status:Date.parse(r.expires_at)<=Date.now()?"expired":(env.NAVE_DRIVER_ONBOARDING_SELF_PIN==="true"&&r.status==="awaiting_admin"&&r.whatsapp_verified_at&&r.email_verified_at?"ready_to_pin":r.status),pre_registration:Boolean(r.email_first&&r.email_verified_at&&!r.whatsapp_verified_at),created_at:r.created_at,whatsapp_verified:Boolean(r.whatsapp_verified_at),
       email_verified:Boolean(r.email_verified_at),own:r.auth_user_id===s.user,reviewed_at:r.reviewed_at,reviewed_by:r.reviewed_by})),page);
   },false,true));
   app.post("/central/api/inscricoes/:id/decidir",protect(async(req,res,s)=>{
