@@ -3,24 +3,38 @@ const $ = (id) => document.getElementById(id);
 const money = new Intl.NumberFormat("pt-BR", {style:"currency",currency:"BRL"});
 let token = "", model = null, loading = false, accepting = false, online = false, presenceBusy = false;
 let gpsRide = "", gpsWatch = null, gpsLast = 0, gpsBusy = false;
+let gpsSavedAt = 0, gpsSamples = 0, gpsStaleTimer = null, gpsStarted = 0;
+function renderGpsFreshness() {
+  if (!gpsRide) return;
+  const since = Date.now()-(gpsSavedAt||gpsStarted);
+  if (since>45000) $("trip-gps-status").textContent = "Sem novo GPS há "+Math.floor(since/1000)+" s; o trajeto pode ter lacunas. Mantenha o painel aberto, sem interagir enquanto dirige.";
+  else if (document.hidden) $("trip-gps-status").textContent = "Painel em segundo plano. A coleta pode ser suspensa pelo celular.";
+  else if(gpsSavedAt) $("trip-gps-status").textContent = gpsSamples+" amostra(s) nesta sessão. Última recebida há "+Math.floor(since/1000)+" s. Mantenha o painel aberto.";
+}
+document.addEventListener("visibilitychange",renderGpsFreshness);
 function stopTripGps(note = "") {
   if (gpsWatch !== null) navigator.geolocation.clearWatch(gpsWatch);
   gpsWatch = null; gpsRide = "";
+  if (gpsStaleTimer !== null) clearInterval(gpsStaleTimer);
+  gpsStaleTimer = null;
   $("trip-gps-button").textContent = "Compartilhar trajeto";
   $("trip-gps-status").textContent = note;
 }
 function startTripGps() {
   const id = model?.ride?.id;
-  if (!token || !id || !model?.tripGpsEnabled || model.ride.status !== "in_progress") return;
+  if (gpsWatch !== null || !token || !id || !model?.tripGpsEnabled || model.ride.status !== "in_progress") return;
   if (!window.isSecureContext || !navigator.geolocation) {
     stopTripGps("Localização indisponível neste navegador."); return;
   }
-  gpsRide = id; gpsLast = 0;
+  gpsRide = id; gpsLast = 0; gpsSavedAt = 0; gpsSamples = 0; gpsStarted=Date.now();
+  gpsStaleTimer=setInterval(renderGpsFreshness,5000);
   $("trip-gps-status").textContent = "Aguardando localização. Mantenha o painel aberto.";
   $("trip-gps-button").textContent = "Parar compartilhamento";
   gpsWatch = navigator.geolocation.watchPosition(async (pos) => {
-    if (id !== gpsRide || !token || document.hidden || gpsBusy || Date.now() - gpsLast < 8000) return;
-    if (Date.now()-pos.timestamp > 15000 || pos.coords.accuracy > 50) {
+    // A browser may still supply an occasional fresh fix while not visible.
+    // It may also suspend this watcher; no background guarantee is implied.
+    if (id !== gpsRide || !token || model?.ride?.status!=="in_progress" || gpsBusy || Date.now() - gpsLast < 8000) return;
+    if (!Number.isFinite(pos.timestamp) || Math.abs(Date.now()-pos.timestamp) > 15000 || !Number.isFinite(pos.coords.accuracy) || pos.coords.accuracy > 50) {
       $("trip-gps-status").textContent="Aguardando um sinal de GPS mais preciso."; return;
     }
     gpsLast = Date.now(); gpsBusy = true;
@@ -28,14 +42,17 @@ function startTripGps() {
       const got = await request("corridas/"+encodeURIComponent(id)+"/localizacao",{
         latitude:pos.coords.latitude,longitude:pos.coords.longitude,accuracy:pos.coords.accuracy,
       });
-      if (id===gpsRide && got.saved) $("trip-gps-status").textContent="Trajeto sendo registrado. Mantenha o painel aberto.";
+      if (id===gpsRide && got.saved) { gpsSavedAt=Date.now();gpsSamples++;renderGpsFreshness(); }
     } catch(e) {
       if (id===gpsRide) {
         if ([401,403,404].includes(e.status)) stopTripGps("Compartilhamento interrompido.");
         else $("trip-gps-status").textContent="Sem conexão para enviar o GPS.";
       }
     } finally {gpsBusy=false;}
-  }, () => stopTripGps("Autorize a localização para registrar o trajeto."),{
+  }, (e) => {
+    if(e?.code===1)stopTripGps("Autorize a localização para registrar o trajeto.");
+    else if (id===gpsRide) $("trip-gps-status").textContent="GPS indisponível no momento. Aguardando nova amostra.";
+  },{
     enableHighAccuracy:true,maximumAge:0,timeout:15000,
   });
 }
