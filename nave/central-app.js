@@ -133,20 +133,43 @@ function inscriptionRow(row){
   if(row.reviewed_at)box.append(el("small","Decisão "+date(row.reviewed_at)+" · Responsável "+row.reviewed_by));
   if(row.own)box.append(el("small","Seu próprio cadastro: somente outro responsável pode autorizar convite."));
   if(!row.own&&row.status==="awaiting_admin"&&row.whatsapp_verified&&row.email_verified){
-    const actions=el("div",null,"actions");
-    actions.append(control("Autorizar criação do PIN",()=>reviewInscription(row.id,"authorized"),"primary"));
-    if(!dashboardSession?.temporary)actions.append(control("Rejeitar convite",()=>reviewInscription(row.id,"rejected"),"quiet negative"));
-    box.append(actions);
+    const actions=el("div",null,"actions"), confirmation=el("div",null,"guard");
+    confirmation.hidden=true;confirmation.setAttribute("role","group");confirmation.setAttribute("aria-label","Confirmação da decisão de convite");
+    const text=el("p"),feedback=el("p");feedback.setAttribute("role","status");feedback.setAttribute("aria-live","polite");
+    let selected=null,trigger=null;
+    const confirm=control("Confirmar",()=>reviewInscription(row.id,selected,{confirmation,confirm,cancel,feedback}),"primary");
+    const cancel=control("Cancelar",()=>{
+      if(busy)return;confirmation.hidden=true;actions.hidden=false;selected=null;feedback.textContent="";trigger?.focus();
+    });
+    function ask(decision,button){
+      if(busy||!dashboardSession)return;
+      selected=decision;trigger=button;actions.hidden=true;confirmation.hidden=false;
+      feedback.textContent="";
+      text.textContent=decision==="authorized"?"Confirmo que conferi os contatos verificados e autorizo SOMENTE o convite de dispositivo para criar PIN e enviar documentos. O motorista continua pendente de aprovação documental e não pode receber corridas por esta decisão.":"Confirmo a rejeição deste convite. A decisão será registrada.";
+      confirm.textContent=decision==="authorized"?"Confirmar autorização do PIN":"Confirmar rejeição do convite";
+      confirm.className=decision==="authorized"?"primary":"quiet negative";confirm.disabled=false;cancel.disabled=false;
+      confirm.focus();
+    }
+    const authorize=control("Autorizar criação do PIN",()=>ask("authorized",authorize),"primary");actions.append(authorize);
+    if(!dashboardSession?.temporary){const reject=control("Rejeitar convite",()=>ask("rejected",reject),"quiet negative");actions.append(reject);}
+    confirmation.append(text,confirm,cancel,feedback);
+    box.append(actions,confirmation);
   }
   return box;
 }
-async function reviewInscription(id,decision){
-  if(busy||!dashboardSession)return;
-  if(!window.confirm(decision==="authorized"?"Autorizar SOMENTE o convite de dispositivo para envio posterior de documentos? Conferi os dados e os contatos verificados. A aprovação documental do motorista permanece pendente.":"Rejeitar este convite de dispositivo? Esta decisão será registrada."))return;
-  busy=true;
-  try{await request("inscricoes/"+id+"/decidir",{body:{decision,reviewed:true}});say("Decisão de convite registrada.",true);await loadTab();}
-  catch(e){if(e.status===401||e.status===403)showLogin();say(statusText(e));}
-  finally{busy=false;}
+async function reviewInscription(id,decision,ui){
+  if(busy||!dashboardSession||!ui||ui.confirmation.hidden||!["authorized","rejected"].includes(decision))return;
+  busy=true;ui.confirm.disabled=true;ui.cancel.disabled=true;
+  ui.feedback.textContent="Registrando decisão…";say("Registrando decisão…");
+  let saved=false;
+  try{
+    await request("inscricoes/"+id+"/decidir",{body:{decision,reviewed:true}});
+    saved=true;ui.feedback.textContent="Decisão de convite registrada.";say("Decisão de convite registrada.",true);await loadTab();
+  }catch(e){
+    if(e.status===401||e.status===403)showLogin();
+    else ui.feedback.textContent=statusText(e);
+    say(statusText(e));
+  }finally{busy=false;if(!saved){ui.confirm.disabled=false;ui.cancel.disabled=false;}}
 }
 
 function rideRow(row){
