@@ -34,6 +34,15 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
       return !!(db&&env.NAVE_CENTRAL_ENABLED==="true"&&endpoint.protocol==="https:"&&endpoint.host===env.NAVE_SUPABASE_AUTH_HOST&&(env.SUPABASE_PUBLISHABLE_KEY||env.SUPABASE_ANON_KEY));
     } catch {return false;}
   };
+  const temporaryOwner=id=>{
+    const expiry=Date.parse(env.NAVE_CENTRAL_TEMP_UNTIL||"");
+    return UUID.test(id||"")&&id===env.NAVE_CENTRAL_TEMP_OWNER_ID&&UUID.test(env.NAVE_CENTRAL_TEMP_CANDIDATE_ID||"")&&Number.isFinite(expiry)&&expiry>Date.now()&&expiry<=Date.now()+2*60*60*1000;
+  };
+  async function temporaryScope(client,id){
+    if(!temporaryOwner(id))return null;
+    const scoped=read(await timed(client.rpc("nave_temporary_invite_scope")));
+    return scoped===env.NAVE_CENTRAL_TEMP_CANDIDATE_ID?scoped:null;
+  }
   const security=res=>res.set({
     "Cache-Control":"no-store, private",
     "Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'",
@@ -66,13 +75,17 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
   async function isMember(id){
     return UUID.test(id||"")&&Boolean(read(await timed(db.from("app_administrators").select("user_id").eq("user_id",id).maybeSingle())));
   }
-  async function check(req,res,finished){
+  async function check(req,res,finished,allowTemporary=false){
     const s=session(req);
     if(!s||s.expires<=Date.now()||(finished&&!s.active)){res.sendStatus(401);return null;}
     const auth=await s.client.auth.getUser();
     if(auth.error?.status>=500||auth.error?.status===429)throw Error("auth unavailable");
     if(auth.error||!auth.data?.user||auth.data.user.id!==s.user||auth.data.user.is_anonymous||!auth.data.user.email_confirmed_at||!(await isMember(s.user))){
       remove(req,res);res.sendStatus(401);return null;
+    }
+    if(finished&&s.temporary){
+      if(!allowTemporary||!(await temporaryScope(s.client,s.user))){res.sendStatus(403);return null;}
+      return s;
     }
     if(finished){
       const levels=read(await s.client.auth.mfa.getAuthenticatorAssuranceLevel());
@@ -106,8 +119,8 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
       }
     };
   }
-  const protect=(fn,post=false)=>route(async(req,res)=>{
-    const s=await check(req,res,true);if(!s)return;
+  const protect=(fn,post=false,allowTemporary=false)=>route(async(req,res)=>{
+    const s=await check(req,res,true,allowTemporary);if(!s)return;
     return fn(req,res,s);
   },{post});
   for(const [url,file,type] of [["/central","central.html","html"],["/central/assets/app.js","central-app.js","js"],["/central/assets/style.css","central.css","css"]]){
@@ -149,7 +162,7 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
   },{post:true}));
   app.post("/central/api/senha/redefinir",route(async(req,res)=>{
     const {code,password,totp}=req.body||{};
-    if(!UUID.test(typeof code==="string"?code:"")||typeof password!=="string"||password.length<12||Buffer.byteLength(password,"utf8")>72||typeof totp!=="string"||!/^\d{6}$/.test(totp))return res.sendStatus(400);
+    if(!UUID.test(typeof code==="string"?code:"")||typeof password!=="string"||password.length<12||Buffer.byteLength(password,"utf8")>72||typeof totp!=="string"||! /^(?:\d{6})?$/.test(totp))return res.sendStatus(400);
     const verifier=recoveryCookie(req),proof=OPAQUE.test(verifier||"")?recovery.get(sha(verifier)):null;
     if(!proof||proof.until<=Date.now())return res.sendStatus(401);
     // Single use even if the provider fails; request a fresh email if needed.
@@ -167,15 +180,21 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
       recoveryClient=clientFactory(env.SUPABASE_URL,env.SUPABASE_PUBLISHABLE_KEY||env.SUPABASE_ANON_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},global:{fetch:cappedFetch}});
       const restored=await recoveryClient.auth.setSession({access_token:token,refresh_token:data.refresh_token});
       if(restored.error||restored.data?.user?.id!==proof.user)return res.sendStatus(401);
-      const factors=(read(await recoveryClient.auth.mfa.listFactors())?.totp||[]).filter(f=>f.status==="verified"&&UUID.test(f.id));
+      const listed=read(await recoveryClient.auth.mfa.listFactors());
+      const factors=(listed?.totp||[]).filter(f=>f.status==="verified"&&UUID.test(f.id));
+      let elevated=token;
+      if(temporaryOwner(proof.user)&&Array.isArray(listed?.all)&&!listed.all.some(f=>f.status==="verified")&&factors.length===0){
+        // Owner intentionally removed lost MFA; GoTrue still verifies reset and may refuse.
+      }else{
       // The current Central operator has one enrolled factor. For multiple
       // verified factors, require a dedicated safe factor-selection workflow.
-      if(factors.length!==1)return res.status(409).json({error:"Autenticador não único. Procure o responsável pela conta."});
+      if(factors.length!==1||!/^\d{6}$/.test(totp))return res.status(409).json({error:"Autenticador não único. Procure o responsável pela conta."});
       const verified=await recoveryClient.auth.mfa.challengeAndVerify({factorId:factors[0].id,code:totp});
       if(verified.error)return res.sendStatus(verified.error.status>=500?503:401);
       const levels=read(await recoveryClient.auth.mfa.getAuthenticatorAssuranceLevel());
-      const elevated=read(await recoveryClient.auth.getSession())?.session?.access_token;
+      elevated=read(await recoveryClient.auth.getSession())?.session?.access_token;
       if(levels?.currentLevel!=="aal2"||typeof elevated!=="string")return res.sendStatus(401);
+      }
       const elevatedUser=read(await db.auth.getUser(elevated))?.user;
       if(elevatedUser?.id!==proof.user||elevatedUser.is_anonymous||!elevatedUser.email_confirmed_at||!(await isMember(proof.user)))return res.sendStatus(401);
       // GoTrue itself enforces AAL2 on password change. Do not call the
@@ -205,6 +224,10 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
     const available=read(await client.auth.mfa.listFactors())?.totp||[];
     const factors=available.filter(f=>f.status==="verified"&&UUID.test(f.id)).map(f=>({id:f.id,label:String(f.friendly_name||"Autenticador").slice(0,80)}));
     const s={client,user:user.id,factors,enrollId:null,tries:0,busy:false};
+    if(factors.length===0&&await temporaryScope(client,user.id)){
+      s.temporary=true;issue(req,res,s,true);
+      return res.json({temporary:true});
+    }
     issue(req,res,s,false);
     return res.json({factors,enrollmentRequired:factors.length===0});
   },{post:true}));
@@ -257,9 +280,9 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
   },{post:true}));
 
   app.get("/central/api/sessao",protect(async(_req,res,s)=>{
-    return res.json({authenticated:true,dispatchEnabled:env.NAVE_COMMERCIAL_DISPATCH==="true",
+    return res.json({authenticated:true,temporary:s.temporary===true,dispatchEnabled:env.NAVE_COMMERCIAL_DISPATCH==="true",
       platformCredentialVerified:env.NAVE_PLATFORM_CREDENTIAL_VERIFIED==="true",required:TYPES});
-  }));
+  },false,true));
 
   function getPage(req){
     const val=req.query.page??"0";
@@ -358,15 +381,26 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
 
   app.get("/central/api/inscricoes",protect(async(req,res,s)=>{
     const page=getPage(req);if(page===null)return res.sendStatus(400);
+    if(s.temporary){
+      const candidate=await temporaryScope(s.client,s.user);if(!candidate)return res.sendStatus(403);
+      const r=read(await timed(db.from("nave_driver_onboarding").select("id,status,created_at,expires_at,whatsapp_verified_at,email_verified_at,auth_user_id").eq("id",candidate).maybeSingle()));
+      if(!r)return respond(res,[],0);
+      return respond(res,[{id:r.id,full_name:"Candidato autorizado para revisão do convite",email_masked:"E-mail protegido",phone_masked:"Telefone protegido",status:Date.parse(r.expires_at)<=Date.now()?"expired":r.status,created_at:r.created_at,whatsapp_verified:Boolean(r.whatsapp_verified_at),email_verified:Boolean(r.email_verified_at),own:r.auth_user_id===s.user}],0);
+    }
     const list=read(await paged(db.from("nave_driver_onboarding").select("id,full_name,email,phone_e164,declared_phone_e164,email_first,status,created_at,expires_at,whatsapp_verified_at,email_verified_at,auth_user_id,reviewed_at,reviewed_by").order("created_at",{ascending:false}).order("id"),page));
     const maskEmail=email=>{const [local,domain]=String(email||"").split("@");return domain?local.slice(0,1)+"•••@"+domain:"—";};
     const maskPhone=phone=>phone?"+••••••"+String(phone).slice(-4):"—";
     return respond(res,list.map(r=>({id:r.id,full_name:r.full_name,email_masked:maskEmail(r.email),phone_masked:maskPhone(r.phone_e164||r.declared_phone_e164),
       status:Date.parse(r.expires_at)<=Date.now()?"expired":r.status,pre_registration:Boolean(r.email_first&&r.email_verified_at&&!r.whatsapp_verified_at),created_at:r.created_at,whatsapp_verified:Boolean(r.whatsapp_verified_at),
       email_verified:Boolean(r.email_verified_at),own:r.auth_user_id===s.user,reviewed_at:r.reviewed_at,reviewed_by:r.reviewed_by})),page);
-  }));
+  },false,true));
   app.post("/central/api/inscricoes/:id/decidir",protect(async(req,res,s)=>{
     const id=req.params.id,decision=req.body?.decision;if(!UUID.test(id)||!["authorized","rejected"].includes(decision)||req.body?.reviewed!==true)return res.sendStatus(400);
+    if(s.temporary){
+      if(decision!=="authorized"||id!==await temporaryScope(s.client,s.user))return res.sendStatus(403);
+      const ok=read(await timed(s.client.rpc("nave_temporary_authorize_invite",{p_id:id})));if(!ok)return res.sendStatus(409);
+      return res.json({reviewed:true});
+    }
     const row=read(await timed(db.from("nave_driver_onboarding").select("status,auth_user_id,whatsapp_verified_at,email_verified_at").eq("id",id).maybeSingle()));
     if(!row)return res.sendStatus(404);
     if(row.auth_user_id===s.user)return res.sendStatus(403);
@@ -374,7 +408,7 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
     const ok=read(await timed(s.client.rpc("nave_admin_decide_onboarding",{p_id:id,p_decision:decision})));
     if(!ok)return res.sendStatus(409);
     return res.json({reviewed:true});
-  },true));
+  },true,true));
 
   app.get("/central/api/auditoria",protect(async(req,res)=>{
     const page=getPage(req);if(page===null)return res.sendStatus(400);

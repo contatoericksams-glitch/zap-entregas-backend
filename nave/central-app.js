@@ -48,12 +48,14 @@ async function authenticated(data){
   $("dispatch-state").className="pill "+(data.dispatchEnabled?"ok":"warn");
   $("credential-state").textContent=data.platformCredentialVerified?"Credenciamento registrado":"Credenciamento não confirmado";
   $("credential-state").className="pill "+(data.platformCredentialVerified?"ok":"warn");
-  tab="motoristas";page=0;await loadTab();
+  for(const b of $("tabs").querySelectorAll("button[data-tab]"))b.hidden=Boolean(data.temporary&&b.dataset.tab!=="inscricoes");
+  $("temporary-guard").hidden=!data.temporary;
+  tab=data.temporary?"inscricoes":"motoristas";page=0;await loadTab();
 }
 $("login-form").addEventListener("submit",async ev=>{
   ev.preventDefault();const form=ev.currentTarget,button=form.querySelector("button");button.disabled=true;
   const email=$("email").value.trim(),password=$("password").value; $("password").value="";
-  try{const data=await request("entrar",{body:{email,password}});say("");showFactors(data);}
+  try{const data=await request("entrar",{body:{email,password}});say("");if(data.temporary)await authenticated(await request("sessao"));else showFactors(data);}
   catch(e){say(statusText(e));}finally{button.disabled=false;}
 });
 $("forgot-central").addEventListener("click",()=>{
@@ -69,9 +71,9 @@ $("recover-central-form").addEventListener("submit",async e=>{
 $("reset-central-form").addEventListener("submit",async e=>{
   e.preventDefault();const button=e.currentTarget.querySelector("button"),password=$("reset-central-password").value,confirm=$("reset-central-confirm").value,totp=$("reset-central-totp").value;
   if(password!==confirm||password.length<12||new TextEncoder().encode(password).length>72){say("As senhas devem coincidir e ter de 12 a 72 bytes.");return;}
-  if(!/^\d{6}$/.test(totp)){say("Digite os seis dígitos atuais do autenticador.");return;}
+  if(totp&&!/^\d{6}$/.test(totp)){say("Digite os seis dígitos atuais do autenticador.");return;}
   button.disabled=true;$("reset-central-password").value="";$("reset-central-confirm").value="";$("reset-central-totp").value="";
-  try{await request("senha/redefinir",{body:{code:recoveryCode,password,totp}});recoveryCode=null;showLogin();say("Senha redefinida. Entre novamente e confirme seu autenticador.",true);}
+  try{await request("senha/redefinir",{body:{code:recoveryCode,password,totp}});recoveryCode=null;showLogin();say("Senha redefinida. Entre novamente; o autenticador permanece obrigatório fora do acesso temporário autorizado.",true);}
   catch(err){recoveryCode=null;showLogin();say(err.status===409?"Há mais de um autenticador ou nenhum disponível. Contate o responsável pela conta.":err.status===422?"O provedor não autorizou a troca. Solicite novo link ou contate o responsável pela conta.":"Código não confirmado ou link inválido. Solicite um novo link neste navegador e use o código atual do autenticador.");}finally{button.disabled=false;}
 });
 $("enroll-form").addEventListener("submit",async ev=>{
@@ -132,8 +134,8 @@ function inscriptionRow(row){
   if(row.own)box.append(el("small","Seu próprio cadastro: somente outro responsável pode autorizar convite."));
   if(!row.own&&row.status==="awaiting_admin"&&row.whatsapp_verified&&row.email_verified){
     const actions=el("div",null,"actions");
-    actions.append(control("Autorizar criação do PIN",()=>reviewInscription(row.id,"authorized"),"primary"),
-      control("Rejeitar convite",()=>reviewInscription(row.id,"rejected"),"quiet negative"));
+    actions.append(control("Autorizar criação do PIN",()=>reviewInscription(row.id,"authorized"),"primary"));
+    if(!dashboardSession?.temporary)actions.append(control("Rejeitar convite",()=>reviewInscription(row.id,"rejected"),"quiet negative"));
     box.append(actions);
   }
   return box;
