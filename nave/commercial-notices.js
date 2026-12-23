@@ -1,6 +1,6 @@
 "use strict";
 
-const {loadApprovedDriverPhoto}=require("./driver-card");
+const {loadApprovedDriverPhoto,sendIdentificationWarning}=require("./driver-card");
 const timed=q=>q.abortSignal(AbortSignal.timeout(8000));
 const checked=r=>{if(r.error)throw Error("NAVE notice database unavailable");return r.data;};
 const clean=(s,max=80)=>String(s||"").replace(/[\u0000-\u001f\u007f]/g," ").replace(/\s+/g," ").trim().slice(0,max);
@@ -62,14 +62,10 @@ function startCommercialNotices(db, send, paymentLink, sendCard) {
         message="🚘 NAVE | Primeira Classe\nUma Nave foi reservada para você.\n\nMotorista: "+name+
           "\nVeículo: "+make+" "+model+"\nPlaca: "+plate+"\nAvaliações: "+formatDriverRating(checked(rating)?.[0])+
           "\n\nConfira a placa antes de embarcar.";
-        if(paymentLink){
-          try{message+="\n\n"+await paymentLink(r.passenger_contact_id,event.ride_id);}
-          catch{message+="\n\nEnvie PAGAR para receber o link de pagamento pela NAVE.";}
-        }
         // Do not download private photo at all unless the service window is open.
         if(sendCard&&checked(recent)?.length)photo=await loadApprovedDriverPhoto(db,r.accepted_driver_id);
       }else{
-        message="Não foi possível confirmar a identificação completa do motorista e do veículo. Aguarde a central da NAVE; não pague diretamente ao motorista.";
+        message=null;
       }
     }
     const begin=async p=>checked(await timed(db.rpc("nave_begin_commercial_notice",{
@@ -84,15 +80,23 @@ function startCommercialNotices(db, send, paymentLink, sendCard) {
     if(permission!=="send")return;
     // A durable pre-send claim prevents ambiguous transport retries and duplicate
     // private photographs. HTTP acceptance is not a passenger delivery guarantee.
-    let outcome="uncertain";
+    let outcome="uncertain",messageId=null;
     try {
-      if(!validTo||!message)throw Error("NAVE notice recipient/status changed");
-      if(photo&&sendCard)await sendCard(to.slice(1),message,photo);
-      else await send(to.slice(1),message);
-      outcome="accepted";
+      if(!validTo)throw Error("NAVE notice recipient/status changed");
+      if(event.kind==="accepted"){
+        const result=photo&&sendCard&&message?
+          await sendCard(to.slice(1),message,photo,paymentLink?()=>paymentLink(r.passenger_contact_id,event.ride_id):undefined,
+            async()=>checked(await timed(db.rpc("nave_identification_ready",{p_ride:event.ride_id,p_caption:true})))===true):
+          await sendIdentificationWarning(to.slice(1),send);
+        outcome=result?.outcome==="accepted"?"accepted":"identification_incomplete";
+        if(outcome==="accepted")messageId=result.messageId;
+      }else{
+        if(!message)throw Error("NAVE notice ride status changed");
+        await send(to.slice(1),message);outcome="accepted";
+      }
     }catch{console.warn("NAVE commercial notification requires review");}
     if(!checked(await timed(db.rpc("nave_finish_commercial_notice",{
-      p_notice:event.notice_id,p_lease:event.lease,p_outcome:outcome
+      p_notice:event.notice_id,p_lease:event.lease,p_outcome:outcome,p_message_id:messageId
     }))))console.warn("NAVE commercial notification confirmation pending");
   }
   async function tick() {
