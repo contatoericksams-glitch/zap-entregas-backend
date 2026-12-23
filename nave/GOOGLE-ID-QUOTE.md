@@ -1,0 +1,11 @@
+# Cotação Google por identificador — revisão isolada
+
+Esta etapa depende do PR20 (adapter e migration); não está implantada. Gate NAVE_GOOGLE_LIVE_LOOKUP=true + NAVE_GOOGLE_ROUTES_LOOKUP=true + chaves server-only de Places/Geocoding e Routes. Antes de ligar, aplicar a migration após revisão e confirmar APIs habilitadas, limites da conta e termos de uso. Não ligar em produção sem teste controlado.
+
+O resultado preciso, mesmo ausente do catálogo local, ganha Place ID e rótulo verificado temporário por Places Details. O cartão vincula a confirmação ao ID, revisão e rótulo atual, mantendo o comportamento antigo de revisão dos pontos locais. Se os dois pontos estiverem confirmados e pelo menos um exigir Google-only, Google Routes calcula o trecho; uma etapa Google-only não usa OSRM e não guarda coordenadas ou métricas retornadas pelo Google. O valor próprio da cotação é calculado pela tabela Primeira Classe. Não existe pagamento, reserva, link ao motorista nem botão PEDIR para a cotação Google-only. Sempre há atribuição Google Maps no cartão e na cotação.
+
+O estado de endereço guarda texto fornecido pelo passageiro e IDs; não guarda o endereço retornado por Google. Place Details é consultado novamente antes de aceitar o cartão. Se a resposta mudar, o token não confere; deve reconfirmar. Se a resposta não contiver rua e número/cidade atendida, pede complemento. Resultados ambíguos não prescrevem coordenadas. A ida totalmente local preserva cálculo e confirmação existentes.
+
+Teste local: 48/48 com provedores simulados. Caso Google-only usa duas ruas fictícias ausentes do catálogo local, respostas ROOFTOP, confirmações por cartão, precisamente uma chamada Routes depois das duas confirmações; OSRM proibido, sem coordenadas/métricas Google persistidas, preço próprio, sem despacho mesmo com flags comerciais forçadas. Não foram usadas APIs/contas reais. Ainda falta validar chave/qualidade/cotações reais controladas, e futura integração RPC/PWA com IDs só para motorista aceito e pago.
+
+Custos publicados: Routes Compute Routes Essentials 10.000 usos gratuitos por mês do SKU; depois US$5 por mil na primeira faixa (outros SKUs/contrato à parte). Ver https://developers.google.com/maps/billing-and-pricing/pricing. Nenhuma API paga foi ativada.
