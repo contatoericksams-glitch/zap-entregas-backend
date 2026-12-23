@@ -174,7 +174,7 @@ function createFullAiPilot({env=process.env,fetcher=globalThis.fetch,now=Date.no
   const brandFlow=preview&&env.NAVE_AI_CONTEXTUAL_PIX_DEMO==="true";
   const googleFirst=env.NAVE_GOOGLE_PLACES_FIRST==="true";
   const googleAutocomplete=env.NAVE_GOOGLE_PLACES_AUTOCOMPLETE==="true";
-  const online=preview&&env.NAVE_GOOGLE_PLACES_API_KEY?require("./public-place-search").publicPlaceSearch({enableGeocoding:false,key:env.NAVE_GOOGLE_PLACES_API_KEY,fetcher,now,logger,limit:googleFirst?8:2}):null;
+  const online=preview&&env.NAVE_GOOGLE_PLACES_API_KEY?require("./public-place-search").publicPlaceSearch({enableGeocoding:env.NAVE_GOOGLE_PREVIEW_GEOCODING==="true",key:env.NAVE_GOOGLE_PLACES_API_KEY,fetcher,now,logger,limit:googleFirst?8:2}):null;
   let previous=null;
   let session=null,queue=Promise.resolve(),calls=0,released=false;
   const seen=new Map();
