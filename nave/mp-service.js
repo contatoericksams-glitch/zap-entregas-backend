@@ -89,8 +89,15 @@ function createMpService(db,env=process.env,fetcher=fetch){
     const p=rows?.[0];
     if(!p)return "Não encontrei uma corrida sua pronta para pagamento.";
     if(p.st==="paid")return "O pagamento da sua corrida já foi confirmado.";
+    if(p.st==="identification_pending")return "Aguarde a identificação completa do motorista com foto e placa antes de pagar. Se não a receber, fale com a Central da NAVE. Não pague diretamente ao motorista.";
     if(p.st!=="pending"||!uuid.test(p.link_token||""))return "O pagamento precisa de revisão pela central. Não faça outro Pix.";
     return "Sua corrida: R$ "+money(Number(p.amount_cents)).replace(".",",")+".\nPague com segurança: "+BASE+"/pagamento/"+p.link_token+"\nSeu motorista só poderá sair quando a NAVE confirmar automaticamente o pagamento. Não pague diretamente ao motorista.";
+  }
+  async function identificationAccepted(rideId){
+    return checked(await timed(db.rpc("nave_identification_accepted",{p_ride:rideId})))===true;
+  }
+  function identificationPendingPage(res){
+    return page(res,409,"Identificação ainda não confirmada","<p>Aguarde o cartão do motorista com foto e placa. Fale com a Central da NAVE. Se já iniciou um pagamento, não faça outro; a central continuará acompanhando o pedido.</p>");
   }
   async function loadLink(token) {
     const o=checked(await timed(db.from("nave_mp_orders").select("*").eq("link_token",token).maybeSingle()));
@@ -101,7 +108,7 @@ function createMpService(db,env=process.env,fetcher=fetch){
     const existing=checked(await timed(db.from("nave_wa_payment_reconciliations").select("ride_id").eq("ride_id",o.ride_id).maybeSingle()));
     if(existing){const paid=checked(await timed(db.rpc("nave_prepaid_confirmed",{p_ride:o.ride_id})));return {...o,status:paid?"paid":"review"};}
     if(Date.now()-Date.parse(o.created_at)>24*3600000)return {...o,status:"expired"};
-    return {...o,passenger_contact_id:r.passenger_contact_id};
+    return {...o,passenger_contact_id:r.passenger_contact_id,identificationAccepted:await identificationAccepted(o.ride_id)};
   }
   async function reconcile(id){
     const row=checked(await timed(db.from("nave_mp_orders").select("*").eq("mp_order_id",id).maybeSingle()));
@@ -125,6 +132,7 @@ function createMpService(db,env=process.env,fetcher=fetch){
         if(!o)return page(res,404,"Pagamento indisponível","<p>Consulte a central da NAVE.</p>");
         if(o.status==="paid")return page(res,200,"Pagamento confirmado","<p>Obrigado! Seu recibo será emitido após concluir a corrida.</p>");
         if(o.status!=="pending")return page(res,409,"Pagamento em revisão","<p>Não faça um segundo pagamento. Consulte a central.</p>");
+        if(!o.identificationAccepted)return identificationPendingPage(res);
         if(o.mp_order_id){const url=cleanUrl(o.checkout_url,o.mp_order_id);if(url)return res.redirect(303,url);return res.sendStatus(503);}
         const hasSaved=Boolean(await savedEmail(o.passenger_contact_id));
         const reuse=hasSaved?'<form method="post"><input type="hidden" name="reuse" value="1"><button>Continuar com e-mail cadastrado</button></form><p>Ou usar outro e-mail:</p>':'';
@@ -138,6 +146,7 @@ function createMpService(db,env=process.env,fetcher=fetch){
       try{
         let o=await loadLink(req.params.token);
         if(!o||o.status!=="pending")return res.redirect(303,BASE+"/pagamento/"+req.params.token);
+        if(!o.identificationAccepted)return identificationPendingPage(res);
         if(o.mp_order_id){const url=cleanUrl(o.checkout_url,o.mp_order_id);return url?res.redirect(303,url):res.sendStatus(503);}
         const email=req.body.reuse==="1"?await savedEmail(o.passenger_contact_id):req.body.email.trim().toLowerCase();
         if(!emailValid(email))return page(res,400,"E-mail indisponível","<p>Volte e informe seu e-mail.</p>");
@@ -148,6 +157,10 @@ function createMpService(db,env=process.env,fetcher=fetch){
         o={...claimed[0],passenger_contact_id:o.passenger_contact_id};
         if(o.mp_order_id){const url=cleanUrl(o.checkout_url,o.mp_order_id);return url?res.redirect(303,url):res.sendStatus(503);}
         const mp=client(),available=await mp.methods();
+        // The atomic claim checks identity under the ride lock. Recheck after
+        // provider-method lookup too; never create a new provider order if the
+        // approved photo/card was revoked or its state is uncertain.
+        if(!await identificationAccepted(o.ride_id))return identificationPendingPage(res);
         const params={reference:o.external_reference,amount:Number(o.amount_cents),email,allowCard:o.allow_card,choice:o.payment_choice,available};
         const result=inspectCreated(await mp.create(params,o.link_token),{...params,test:false,expectedApp});
         if(result.userId!==expectedSeller)throw Error("provider owner mismatch");
