@@ -11,9 +11,10 @@ const cents=s=>{
 };
 const emailValid=e=>typeof e==="string" && e.length<=128 && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(e);
 const orderId=id=>typeof id==="string"&&/^ORD(?:TST)?[A-Z0-9]{15,50}$/.test(id);
-function methodConfig(available,allowCard=false) {
-  if(!Array.isArray(available)||!available.some(m=>m.id==="pix"&&m.payment_type_id==="bank_transfer"))throw Error("pix not enabled");
-  const allowed=m=>m.id==="pix"&&m.payment_type_id==="bank_transfer"||allowCard&&["credit_card","debit_card"].includes(m.payment_type_id);
+function methodConfig(available,allowCard=false,choice=null) {
+  if(!Array.isArray(available))throw Error("payment methods unavailable");
+  const allowed=m=>(choice!=="CARD"&&m.id==="pix"&&m.payment_type_id==="bank_transfer")||(choice!=="PIX"&&allowCard&&["credit_card","debit_card"].includes(m.payment_type_id));
+  if(!available.some(allowed))throw Error("selected payment method unavailable");
   const known=available.filter(m=>typeof m.id==="string"&&typeof m.payment_type_id==="string");
   const allowedTypes=new Set(known.filter(allowed).map(m=>m.payment_type_id));
   const types=[...new Set(known.filter(m=>!allowed(m)&&!allowedTypes.has(m.payment_type_id)).map(m=>m.payment_type_id==="digital_wallet"?"wallet":m.payment_type_id))];
@@ -22,12 +23,12 @@ function methodConfig(available,allowCard=false) {
   for(const type of ["account_money","wallet"])if(!types.includes(type))types.push(type);
   return {not_allowed_types:types,not_allowed_ids:ids,max_installments:1};
 }
-function orderBody({reference,amount,email,allowCard=false,available}) {
+function orderBody({reference,amount,email,allowCard=false,available,choice=null}) {
   if(typeof reference!=="string"||!/^nave-(?:sandbox|ride)-[a-z0-9-]{8,100}$/.test(reference)||!emailValid(email))throw Error("invalid order inputs");
   return {type:"online",processing_mode:"manual",total_amount:money(amount),external_reference:reference,
     payer:{email},description:"Corrida NAVE Mobilidade - Primeira Classe",
     items:[{title:"Corrida NAVE Primeira Classe",unit_price:money(amount),quantity:1}],
-    expiration_time:"PT30M",config:{payment_method:methodConfig(available,allowCard),online:{retries:{allowed:false}}}};
+    expiration_time:"PT30M",config:{payment_method:methodConfig(available,allowCard,choice),online:{retries:{allowed:false}}}};
 }
 function safeCheckout(url,id) {
   try {const u=new URL(url);return u.protocol==="https:"&&u.hostname==="www.mercadopago.com.br"&&u.pathname==="/checkout/v1/redirect"&&u.searchParams.get("order_id")===id?u.href:null;}catch{return null;}
@@ -71,7 +72,7 @@ function classify(raw,stored,allowCard=false) {
   if(!Array.isArray(p)||p.length!==1||cents(raw.total_paid_amount)!==Number(stored.amount_cents))return {kind:"review"};
   const tx=p[0],m=tx.payment_method;
   const method=m?.id==="pix"&&m?.type==="bank_transfer"?"PIX":allowCard&&["credit_card","debit_card"].includes(m?.type)?"CARD":null;
-  if(!method||tx.status!=="processed"||tx.status_detail!=="accredited"||cents(tx.paid_amount)!==Number(stored.amount_cents)||
+  if(!method||(stored.payment_choice && method!==stored.payment_choice)||tx.status!=="processed"||tx.status_detail!=="accredited"||cents(tx.paid_amount)!==Number(stored.amount_cents)||
     cents(tx.amount)!==Number(stored.amount_cents)||typeof tx.id!=="string"||!/^PAY[A-Z0-9]{15,50}$/.test(tx.id)||
     (method==="CARD"&&m.installments!==1)||raw.transactions?.chargebacks?.length||raw.transactions?.refunds?.length)
     return {kind:"review"};
