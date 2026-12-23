@@ -48,11 +48,11 @@ function createMpService(db,env=process.env,fetcher=fetch){
       if(!Array.isArray(methods)){probe="provider_validation_pending";return probe;}
       const pixListed=methods.some(m=>m.id==="pix");
       probe=pixListed?"authenticated_pix_listed":"authenticated_pix_not_listed";
-      if(env.NAVE_MP_SANDBOX_PROBE!=="webhook"||!testSecret||!testToken.startsWith("TEST-"))return probe;
+      if(env.NAVE_MP_SANDBOX_PROBE!=="webhook"||!testSecret||testToken===liveToken||!expectedApp)return probe;
       // Stable idempotency key; one unpaid sandbox checkout order only. No live ride association.
       const params={reference:"nave-sandbox-20261223-webhook-v2",amount:100,email:"nave-sandbox@example.com",available:methods};
       const raw=await t.sandboxCreate(params,"c58644fd-9a64-43ef-8eca-fc19f8d6c631");
-      const ref=inspectCreated(raw,{...params,test:true});
+      const ref=inspectCreated(raw,{...params,test:true,expectedApp});
       const reread=await t.get(ref.id);
       if(reread.id!==ref.id||reread.external_reference!==params.reference||reread.status!=="created")throw Error("sandbox read mismatch");
       console.log("NAVE MP sandbox order verified: "+ref.id);
