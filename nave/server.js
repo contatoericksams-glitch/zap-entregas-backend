@@ -10,6 +10,7 @@ const { createFullAiPilot, aiPilotConfigured } = require("./full-ai-pilot");
 const { mountCommercialDriver } = require("./commercial-driver");
 const { startCommercialNotices } = require("./commercial-notices");
 const {requestReceipt,startReceiptDelivery}=require("./ride-receipt");
+const {createMpService}=require("./mp-service");
 const path = require("node:path");
 const app = express();
 // Páginas públicas de privacidade e exclusão de dados da NAVE.
@@ -39,6 +40,7 @@ app.use(express.json({
 }));
 
 mountCommercialDriver(app, supabase);
+const mp=createMpService(supabase);mp.mount(app);
 
 const clientReady = () => Boolean(supabase && config.verifyToken && config.appSecret && config.phoneNumberId && config.accessToken);
 
@@ -54,6 +56,7 @@ app.get("/healthz", (_req, res) => res.status(200).json({
   quoteMode: "primeira-classe-confirmed-pins", addressSuggestions:"local-2026-12", addressPinFallback:true, cnefeAddressIndex:true, destinationInput:"address-or-place", routingRetry:true, publicRouteProbe,
   commercialRidesEnabled: canReceive() && process.env.NAVE_COMMERCIAL_DISPATCH === "true",
   aiPilotConfigured: aiPilotConfigured(process.env),
+  mercadoPagoConnection:mp.probe(),mercadoPagoEnabled:mp.enabled(),
 }));
 
 app.get("/webhook", (req, res) => {
@@ -157,7 +160,9 @@ async function processWebhook(payload) {
         if (eventError?.code === "23505") continue; // duplicate delivery by Meta
         if (eventError) throw new Error("Could not store WhatsApp event");
 
-        if (process.env.NAVE_COMMERCIAL_DISPATCH === "true" && process.env.NAVE_RIDE_RECEIPTS === "true" &&
+        if (mp.enabled() && message.type==="text" && /^PAGAR\s*$/i.test(String(message.text?.body||"").trim())) {
+          await sendWhatsAppMessage(message.from,await mp.paymentLink(contactId));
+        } else if (process.env.NAVE_COMMERCIAL_DISPATCH === "true" && process.env.NAVE_RIDE_RECEIPTS === "true" &&
             message.type === "text" && /^RECIBO\s*$/i.test(String(message.text?.body||"").trim())) {
           await requestReceipt(supabase,config,contactId,message.from,sendWhatsAppMessage);
         } else if (message.type === "text" || message.type === "location" || message.type === "interactive") {
@@ -207,8 +212,10 @@ async function boot() {
   }
   app.listen(config.port, "0.0.0.0", () => {
     console.log("NAVE WhatsApp server ready");
+    void mp.testProbe().then(status=>console.log("NAVE Mercado Pago connection: "+status));
     if (canReceive() && process.env.NAVE_COMMERCIAL_DISPATCH === "true") {
-      startCommercialNotices(supabase,sendWhatsAppMessage);
+      startCommercialNotices(supabase,sendWhatsAppMessage,mp.enabled()?mp.paymentLink:undefined);
+      mp.start();
       if (process.env.NAVE_RIDE_RECEIPTS === "true") startReceiptDelivery(supabase,config);
     }
     if(typeof probePublicRoute==="function") {
