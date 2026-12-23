@@ -17,6 +17,27 @@ function createMpService(db,env=process.env,fetcher=fetch){
   const enabled=()=>Boolean(db&&env.NAVE_COMMERCIAL_DISPATCH==="true"&&env.NAVE_MP_PAYMENTS==="true"&&
     liveToken&&liveSecret&&expectedApp&&!liveToken.startsWith("TEST-")&&liveToken!==testToken);
   const allowCard=()=>env.NAVE_MP_ALLOW_CARD==="true";
+  const emailKey=/^[a-f0-9]{64}$/i.test(env.NAVE_MP_EMAIL_KEY||"")?Buffer.from(env.NAVE_MP_EMAIL_KEY,"hex"):null;
+  async function savedEmail(contact){
+    if(!emailKey||!contact)return null;
+    const row=checked(await timed(db.from("nave_payment_profiles").select("email_encrypted").eq("contact_id",contact).maybeSingle()));
+    if(!row)return null;
+    try{
+      const [iv,tag,body]=row.email_encrypted.split(".");
+      const decipher=crypto.createDecipheriv("aes-256-gcm",emailKey,Buffer.from(iv,"base64url"));
+      decipher.setAAD(Buffer.from(contact));decipher.setAuthTag(Buffer.from(tag,"base64url"));
+      const e=Buffer.concat([decipher.update(Buffer.from(body,"base64url")),decipher.final()]).toString("utf8");
+      return emailValid(e)?e:null;
+    }catch{return null;}
+  }
+  async function rememberEmail(contact,email){
+    if(!emailKey||!contact)return;
+    const iv=crypto.randomBytes(12),cipher=crypto.createCipheriv("aes-256-gcm",emailKey,iv);
+    cipher.setAAD(Buffer.from(contact));const body=Buffer.concat([cipher.update(email,"utf8"),cipher.final()]);
+    const encrypted=[iv,cipher.getAuthTag(),body].map(x=>x.toString("base64url")).join(".");
+    checked(await timed(db.from("nave_payment_profiles").upsert({contact_id:contact,email_encrypted:encrypted,consented_at:new Date().toISOString()},{onConflict:"contact_id"})));
+  }
+  async function forgetEmail(contact){if(!db)return;checked(await timed(db.from("nave_payment_profiles").delete().eq("contact_id",contact)));}
   const client=()=>makeClient(liveToken,fetcher);
   let probe="not_configured";
   async function testProbe(){
@@ -24,16 +45,17 @@ function createMpService(db,env=process.env,fetcher=fetch){
     try{
       const t=makeClient(testToken,fetcher);
       const methods=await t.methods();
-      if(!Array.isArray(methods)||!methods.some(m=>m.id==="pix")) {probe="authenticated_pix_not_listed";return probe;}
-      probe="authenticated_pix_listed";
+      if(!Array.isArray(methods)){probe="provider_validation_pending";return probe;}
+      const pixListed=methods.some(m=>m.id==="pix");
+      probe=pixListed?"authenticated_pix_listed":"authenticated_pix_not_listed";
       if(env.NAVE_MP_SANDBOX_PROBE!=="true")return probe;
       // Stable idempotency key; one unpaid sandbox checkout order only. No live ride association.
       const params={reference:"nave-sandbox-20261223-v1",amount:100,email:"nave-sandbox@example.com",available:methods};
-      const raw=await t.create(params,"f14119ce-0904-4c73-915c-61df51556d07");
+      const raw=await t.sandboxCreate(params,"bc30fbb3-9db6-43f1-a820-8d6bfd199e50");
       const ref=inspectCreated(raw,{...params,test:true});
       const reread=await t.get(ref.id);
       if(reread.id!==ref.id||reread.external_reference!==params.reference||reread.status!=="created")throw Error("sandbox read mismatch");
-      probe="sandbox_order_created_and_verified";return probe;
+      probe=pixListed?"sandbox_order_created_and_verified":"sandbox_order_verified_pix_not_listed";return probe;
     }catch(e){probe=e.httpStatus?"provider_http_"+e.httpStatus:"provider_validation_pending";return probe;}
   }
   async function paymentLink(contactId,rideId=null){
@@ -49,12 +71,12 @@ function createMpService(db,env=process.env,fetcher=fetch){
     const o=checked(await timed(db.from("nave_mp_orders").select("*").eq("link_token",token).maybeSingle()));
     if(!o)return null;
     if(["review","refunded","charged_back"].includes(o.status))return o;
-    const r=checked(await timed(db.from("nave_wa_ride_requests").select("status,quote_is_test_only,fare_quote_cents").eq("id",o.ride_id).maybeSingle()));
+    const r=checked(await timed(db.from("nave_wa_ride_requests").select("status,quote_is_test_only,fare_quote_cents,passenger_contact_id").eq("id",o.ride_id).maybeSingle()));
     if(!r||r.quote_is_test_only!==false||!["accepted","arriving","in_progress","completed"].includes(r.status)||Number(r.fare_quote_cents)!==Number(o.amount_cents))return null;
     const existing=checked(await timed(db.from("nave_wa_payment_reconciliations").select("ride_id").eq("ride_id",o.ride_id).maybeSingle()));
     if(existing)return {...o,status:"paid"};
     if(Date.now()-Date.parse(o.created_at)>24*3600000)return {...o,status:"expired"};
-    return o;
+    return {...o,passenger_contact_id:r.passenger_contact_id};
   }
   async function reconcile(id){
     const row=checked(await timed(db.from("nave_mp_orders").select("*").eq("mp_order_id",id).maybeSingle()));
@@ -78,21 +100,25 @@ function createMpService(db,env=process.env,fetcher=fetch){
         if(o.status==="paid")return page(res,200,"Pagamento confirmado","<p>Obrigado! Seu recibo será emitido após concluir a corrida.</p>");
         if(o.status!=="pending")return page(res,409,"Pagamento em revisão","<p>Não faça um segundo pagamento. Consulte a central.</p>");
         if(o.mp_order_id){const url=cleanUrl(o.checkout_url,o.mp_order_id);if(url)return res.redirect(303,url);return res.sendStatus(503);}
-        return page(res,200,"R$ "+money(Number(o.amount_cents)).replace(".",","),'<p>Informe seu e-mail, exigido pelo Mercado Pago para iniciar o pagamento.</p><form method="post"><label>E-mail<input type="email" name="email" maxlength="128" required autocomplete="email"></label><button>Continuar no Mercado Pago</button></form><small>Não pedimos cartão ou senha aqui. O e-mail será enviado ao Mercado Pago para processar a cobrança.</small>');
+        const hasSaved=Boolean(await savedEmail(o.passenger_contact_id));
+        const reuse=hasSaved?'<form method="post"><input type="hidden" name="reuse" value="1"><button>Continuar com e-mail cadastrado</button></form><p>Ou usar outro e-mail:</p>':'';
+        const consent=emailKey?'<label><input style="width:auto" type="checkbox" name="remember" value="1"> Guardar e-mail para próximas corridas (opcional)</label><br>':'';
+        return page(res,200,"R$ "+money(Number(o.amount_cents)).replace(".",","),reuse+'<p>Informe seu e-mail, exigido pelo Mercado Pago para iniciar o pagamento.</p><form method="post"><label>E-mail<input type="email" name="email" maxlength="128" required autocomplete="email"></label>'+consent+'<button>Continuar no Mercado Pago</button></form><small>O e-mail será enviado ao Mercado Pago. Para apagar o e-mail salvo, escreva ESQUECER EMAIL no WhatsApp da NAVE.</small>');
       }catch{return res.sendStatus(503)}
     });
     app.post("/pagamento/:token",express.urlencoded({extended:false,limit:"2kb"}),async(req,res)=>{
-      if(!enabled()||!uuid.test(req.params.token)||!emailValid(req.body?.email))return res.sendStatus(400);
+      if(!enabled()||!uuid.test(req.params.token)||!(req.body?.reuse==="1"||emailValid(req.body?.email)))return res.sendStatus(400);
       if(req.get("origin")&&req.get("origin")!==BASE)return res.sendStatus(403);
       try{
         let o=await loadLink(req.params.token);
         if(!o||o.status!=="pending")return res.redirect(303,BASE+"/pagamento/"+req.params.token);
         if(o.mp_order_id){const url=cleanUrl(o.checkout_url,o.mp_order_id);return url?res.redirect(303,url):res.sendStatus(503);}
-        const email=req.body.email.trim().toLowerCase();
+        const email=req.body.reuse==="1"?await savedEmail(o.passenger_contact_id):req.body.email.trim().toLowerCase();
+        if(!emailValid(email))return page(res,400,"E-mail indisponível","<p>Volte e informe seu e-mail.</p>");
         const hash=crypto.createHmac("sha256",liveSecret).update(o.link_token+"|"+email).digest("hex");
         if(!o.email_hash){
           const won=checked(await timed(db.from("nave_mp_orders").update({email_hash:hash}).eq("ride_id",o.ride_id).is("email_hash",null).eq("status","pending").select("*").maybeSingle()));
-          o=won||await loadLink(req.params.token);
+          o=won?{...won,passenger_contact_id:o.passenger_contact_id}:await loadLink(req.params.token);
         }
         if(!o||o.status!=="pending"||o.email_hash!==hash)return page(res,409,"Já existe uma tentativa","<p>Use o mesmo e-mail informado anteriormente ou consulte a central.</p>");
         if(o.mp_order_id){const url=cleanUrl(o.checkout_url,o.mp_order_id);return url?res.redirect(303,url):res.sendStatus(503);}
@@ -100,6 +126,7 @@ function createMpService(db,env=process.env,fetcher=fetch){
         const params={reference:o.external_reference,amount:Number(o.amount_cents),email,allowCard:o.allow_card,available};
         const result=inspectCreated(await mp.create(params,o.link_token),{...params,test:false,expectedApp});
         checked(await timed(db.from("nave_mp_orders").update({mp_order_id:result.id,checkout_url:result.url,mp_user_id:result.userId,mp_app_id:result.appId}).eq("ride_id",o.ride_id).eq("status","pending").is("mp_order_id",null)));
+        if(req.body.remember==="1"&&req.body.reuse!=="1")await rememberEmail(o.passenger_contact_id,email);
         return res.redirect(303,result.url);
       }catch{return page(res,503,"Pagamento ainda não iniciado","<p>Tente novamente com o mesmo e-mail. Não faça transferências avulsas.</p>")}
     });
@@ -125,6 +152,6 @@ function createMpService(db,env=process.env,fetcher=fetch){
     }catch{console.warn("NAVE MP reconciliation unavailable");}finally{busy=false;}
   }
   function start(){if(!enabled())return;const timer=setInterval(poll,60000);timer.unref();}
-  return {mount,paymentLink,start,testProbe,enabled,probe:()=>probe};
+  return {mount,paymentLink,start,testProbe,enabled,forgetEmail,probe:()=>probe};
 }
 module.exports={createMpService};
