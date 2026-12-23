@@ -228,7 +228,7 @@ async function boot() {
     mp.start();
     if (canReceive() && process.env.NAVE_COMMERCIAL_DISPATCH === "true") {
       startCommercialNotices(supabase,sendWhatsAppMessage,mp.enabled()?mp.paymentLink:undefined,
-        (to,caption,photo)=>sendDriverCard(config,to,caption,photo,sendWhatsAppMessage));
+        (to,caption,photo,appendPayment,verifyPhoto)=>sendDriverCard(config,to,caption,photo,sendWhatsAppMessage,appendPayment,verifyPhoto));
       if (process.env.NAVE_RIDE_RECEIPTS === "true") startReceiptDelivery(supabase,config);
     }
     if(typeof probePublicRoute==="function") {
