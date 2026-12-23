@@ -281,9 +281,42 @@ $("reset").addEventListener("submit",async e => {
 }
 
 const documentTypes = [
-  ["cnh_ear","CNH com EAR"],
-  ["vehicle_registration","CRLV vigente do veículo"],
-  ["background_certificate","Certidão de antecedentes criminais"],
+  [
+    "driver_photo",
+    "Foto de perfil (JPG/PNG, para identificação pelo passageiro após aceitar a corrida)"
+  ],
+  [
+    "cnh_ear",
+    "CNH definitiva categoria B ou superior com EAR"
+  ],
+  [
+    "vehicle_registration",
+    "CRLV vigente do veículo"
+  ],
+  [
+    "background_state",
+    "Certidão de antecedentes criminais estadual"
+  ],
+  [
+    "background_federal",
+    "Certidão de antecedentes criminais federal"
+  ],
+  [
+    "inss_contribution",
+    "Comprovação de inscrição regular como contribuinte individual do INSS"
+  ],
+  [
+    "residence_proof",
+    "Comprovante de residência emitido há até três meses"
+  ],
+  [
+    "passenger_accident_insurance",
+    "Seguro APP vigente do veículo"
+  ],
+  [
+    "municipal_driver_registration",
+    "Comprovante de licenciamento ou registro municipal aplicável"
+  ]
 ];
 const documentStatus = {pending:"Recebido, aguardando análise.",approved:"Aprovado.",rejected:"Não aprovado. Envie outro arquivo.",expired:"Vencido. Envie um documento atualizado."};
 let documentsBusy = false;
@@ -294,7 +327,7 @@ async function loadDocuments() {
     const page=await request("documentos");
     if(before!==token || $("documents").hidden) return;
     $("docs-state").textContent=page.status==="approved" ?
-      "Cadastro aprovado. Saia e entre novamente para abrir o painel." :
+      "Revisão documental concluída. A operação depende da liberação da central. Saia e entre novamente para conferir o painel." :
       "Cadastro em análise pela central. Confira os documentos abaixo.";
     $("docs-list").replaceChildren(...documentTypes.map(([kind,label])=>{
       const row=document.createElement("section"); row.className="document-row";
@@ -303,13 +336,13 @@ async function loadDocuments() {
       row.append(title,status);
       if(page.canSubmit && !["pending","approved"].includes(page.documents[kind])){
         const form=document.createElement("form"), file=document.createElement("input"), btn=document.createElement("button");
-        file.type="file";file.required=true;file.accept="image/jpeg,image/png,application/pdf";file.setAttribute("aria-label",label);
+        file.type="file";file.required=true;file.accept=kind==="driver_photo"?"image/jpeg,image/png":"image/jpeg,image/png,application/pdf";file.setAttribute("aria-label",label);
         btn.type="submit";btn.textContent="Enviar documento";
         form.addEventListener("submit",async event=>{
           event.preventDefault(); if(documentsBusy)return;
           const selected=file.files[0];
-          if(!selected || !["image/jpeg","image/png","application/pdf"].includes(selected.type)||selected.size>5*1024*1024){
-            message("Escolha um arquivo JPG, PNG ou PDF de até 5 MB.");return;
+          if(!selected || !(kind==="driver_photo"?["image/jpeg","image/png"]:["image/jpeg","image/png","application/pdf"]).includes(selected.type)||selected.size>5*1024*1024){
+            message(kind==="driver_photo"?"Escolha uma foto JPG ou PNG de até 5 MB.":"Escolha um arquivo JPG, PNG ou PDF de até 5 MB.");return;
           }
           documentsBusy=true; btn.disabled=true;
           const priorToken=token;

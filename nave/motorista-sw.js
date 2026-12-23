@@ -1,5 +1,5 @@
 "use strict";
-// Never cache the app's authenticated state or a ride response.
+// Version 7: document uploads. Never cache the app's authenticated state or a ride response.
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);

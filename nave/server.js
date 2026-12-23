@@ -8,6 +8,7 @@ const { createDriverPilot } = require("./driver_pilot");
 const { createFullAiPilot, aiPilotConfigured } = require("./full-ai-pilot");
 
 const { mountCommercialDriver } = require("./commercial-driver");
+const { mountCentral } = require("./central");
 const { startCommercialNotices } = require("./commercial-notices");
 const {requestReceipt,startReceiptDelivery,processReceiptStatus}=require("./ride-receipt");
 const {createMpService}=require("./mp-service");
@@ -40,6 +41,7 @@ app.use(express.json({
 }));
 
 mountCommercialDriver(app, supabase);
+mountCentral(app, supabase);
 const mp=createMpService(supabase);mp.mount(app);
 
 const clientReady = () => Boolean(supabase && config.verifyToken && config.appSecret && config.phoneNumberId && config.accessToken);

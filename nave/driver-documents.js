@@ -5,7 +5,7 @@ const express = require("express");
 const {createClient} = require("@supabase/supabase-js");
 const ORIGIN = "https://nave-whatsapp-backend.onrender.com";
 const BUCKET = "nave-driver-documents";
-const TYPES = ["cnh_ear","vehicle_registration","background_certificate"];
+const TYPES = ["driver_photo","cnh_ear","vehicle_registration","background_state","background_federal","inss_contribution","residence_proof","passenger_accident_insurance","municipal_driver_registration"];
 const FORMATS = {"image/jpeg":"jpg","image/png":"png","application/pdf":"pdf"};
 const canSubmit = (status) => ["pending","under_review","rejected"].includes(status);
 function recognized(buffer, mime) {
@@ -67,7 +67,7 @@ function mountDriverDocuments(app, db, enabled, env) {
     return next();
   },authorize,(req,res,next)=>{
     const mime=(req.get("content-type")||"").toLowerCase();
-    if(!TYPES.includes(req.params.type) || !Object.hasOwn(FORMATS,mime))return res.sendStatus(415);
+    if(!TYPES.includes(req.params.type) || !Object.hasOwn(FORMATS,mime) || (req.params.type==="driver_photo" && mime==="application/pdf"))return res.sendStatus(415);
     if(!canSubmit(req.naveDocs.profile.status)) return res.sendStatus(403);
     const enc=req.get("content-encoding");
     if(enc && enc.toLowerCase()!=="identity")return res.sendStatus(415);
