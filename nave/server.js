@@ -160,7 +160,10 @@ async function processWebhook(payload) {
         if (eventError?.code === "23505") continue; // duplicate delivery by Meta
         if (eventError) throw new Error("Could not store WhatsApp event");
 
-        if (mp.enabled() && message.type==="text" && /^PAGAR\s*$/i.test(String(message.text?.body||"").trim())) {
+        if (message.type==="text" && /^ESQUECER EMAIL\s*$/i.test(String(message.text?.body||"").trim())) {
+          await mp.forgetEmail(contactId);
+          await sendWhatsAppMessage(message.from,"Removi o e-mail salvo para novas cobranças.");
+        } else if (mp.enabled() && message.type==="text" && /^PAGAR\s*$/i.test(String(message.text?.body||"").trim())) {
           await sendWhatsAppMessage(message.from,await mp.paymentLink(contactId));
         } else if (process.env.NAVE_COMMERCIAL_DISPATCH === "true" && process.env.NAVE_RIDE_RECEIPTS === "true" &&
             message.type === "text" && /^RECIBO\s*$/i.test(String(message.text?.body||"").trim())) {
