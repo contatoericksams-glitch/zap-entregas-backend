@@ -369,7 +369,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
         Math.max(1,Math.round(route.duration/60))+" min"+
         "\n💰 "+(commercial?"Valor":"Estimativa")+": *"+brl.format(cents/100)+"*";
       if (commercial) return {kind:"commercial_quote",text:summary+
-        "\n\nPagamento por Pix à NAVE, sem cartão. Só confirma se quiser chamar uma corrida real. A cotação vale por 10 minutos."+
+        "\n\nO pagamento será informado depois que um motorista aceitar. Só confirme se quiser chamar uma corrida real. A cotação vale por 10 minutos."+
         "\n\nToque em *Pedir corrida* ou responda PEDIR "+req.id+
         "\nRota: © OpenStreetMap — openstreetmap.org/copyright",
         buttons:[{id:"nave_book_"+req.id,title:"Pedir corrida"}]};
@@ -407,5 +407,6 @@ async function probePublicRoute() {
   }
 }
 module.exports = { createPassengerFlow, probePublicRoute };
+
 
 
