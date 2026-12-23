@@ -14,8 +14,32 @@ function createMpService(db,env=process.env,fetcher=fetch){
   const liveSecret=env.MERCADO_PAGO_WEBHOOK_SECRET||"";
   const testSecret=env.MERCADO_PAGO_TEST_WEBHOOK_SECRET||"";
   const expectedApp=env.MERCADO_PAGO_EXPECTED_APP_ID||"";
-  const enabled=()=>Boolean(db&&env.NAVE_COMMERCIAL_DISPATCH==="true"&&env.NAVE_MP_PAYMENTS==="true"&&env.NAVE_MP_ALLOW_CARD==="true"&&
-    liveToken&&liveSecret&&expectedApp&&!liveToken.startsWith("TEST-")&&liveToken!==testToken);
+  const expectedSeller=env.MERCADO_PAGO_EXPECTED_SELLER_ID||"";
+  const productionCredential=()=>Boolean(liveToken&&/^\d+$/.test(expectedApp)&&/^\d+$/.test(expectedSeller)&&!liveToken.startsWith("TEST-")&&liveToken!==testToken);
+  const canReconcile=()=>Boolean(db&&productionCredential()&&liveSecret);
+  const enabled=()=>Boolean(canReconcile()&&env.NAVE_COMMERCIAL_DISPATCH==="true"&&env.NAVE_MP_PAYMENTS==="true"&&env.NAVE_MP_ALLOW_CARD==="true");
+  let liveState="not_configured", liveCheckedAt=0, liveBusy=false;
+  const readyForNew=()=>enabled()&&liveState==="pix_and_card_listed"&&Date.now()-liveCheckedAt<10*60*1000;
+  async function liveProbe(){
+    if(!productionCredential()){liveState="credentials_missing_or_not_separated";return liveState;}
+    if(liveBusy)return liveState;
+    liveBusy=true;
+    try{
+      const mp=client(), owner=await mp.me();
+      if(String(owner?.id)!==expectedSeller){liveState="seller_mismatch";return liveState;}
+      const methods=await mp.methods();
+      if(!Array.isArray(methods)){liveState="provider_validation_pending";return liveState;}
+      const available=methods.filter(m=>m.status==="active");
+      const pix=available.some(m=>m.id==="pix"&&m.payment_type_id==="bank_transfer");
+      const card=available.some(m=>["credit_card","debit_card"].includes(m.payment_type_id));
+      liveState=pix?(card?"pix_and_card_listed":"card_not_listed"):(card?"pix_not_listed":"pix_and_card_not_listed");
+      return liveState;
+    }catch(e){liveState=e.httpStatus?"provider_http_"+e.httpStatus:"provider_validation_pending";return liveState;}
+    finally{
+      liveCheckedAt=Date.now();liveBusy=false;
+    }
+  }
+  const liveStatus=()=>({connection:liveState,signatureConfigured:Boolean(liveSecret),readyForNew:readyForNew()});
   const allowCard=()=>env.NAVE_MP_ALLOW_CARD==="true";
   const emailKey=/^[a-f0-9]{64}$/i.test(env.NAVE_MP_EMAIL_KEY||"")?Buffer.from(env.NAVE_MP_EMAIL_KEY,"hex"):null;
   async function savedEmail(contact){
@@ -82,6 +106,7 @@ function createMpService(db,env=process.env,fetcher=fetch){
   async function reconcile(id){
     const row=checked(await timed(db.from("nave_mp_orders").select("*").eq("mp_order_id",id).maybeSingle()));
     if(!row)return "not_found";
+    if(String(row.mp_user_id)!==expectedSeller||String(row.mp_app_id)!==expectedApp)throw Error("order account mismatch");
     const raw=await client().get(id);
     const result=classify(raw,row,row.allow_card===true);
     if(result.kind==="paid")return checked(await timed(db.rpc("nave_mp_record_payment",{p_order:id,p_reference:result.reference,p_amount:result.amount,p_method:result.method})));
@@ -116,6 +141,7 @@ function createMpService(db,env=process.env,fetcher=fetch){
         if(o.mp_order_id){const url=cleanUrl(o.checkout_url,o.mp_order_id);return url?res.redirect(303,url):res.sendStatus(503);}
         const email=req.body.reuse==="1"?await savedEmail(o.passenger_contact_id):req.body.email.trim().toLowerCase();
         if(!emailValid(email))return page(res,400,"E-mail indisponível","<p>Volte e informe seu e-mail.</p>");
+        if(!readyForNew())return page(res,503,"Pagamento temporariamente indisponível","<p>Consulte a central da NAVE. Não faça transferências avulsas.</p>");
         const hash=crypto.createHmac("sha256",liveSecret).update(o.link_token+"|"+email).digest("hex");
         const claimed=checked(await timed(db.rpc("nave_mp_claim_checkout",{p_token:o.link_token,p_hash:hash})));
         if(!claimed?.length)return page(res,409,"Reserva indisponível","<p>Use o mesmo e-mail ou peça uma nova cotação à NAVE. Não faça transferências avulsas.</p>");
@@ -124,6 +150,7 @@ function createMpService(db,env=process.env,fetcher=fetch){
         const mp=client(),available=await mp.methods();
         const params={reference:o.external_reference,amount:Number(o.amount_cents),email,allowCard:o.allow_card,choice:o.payment_choice,available};
         const result=inspectCreated(await mp.create(params,o.link_token),{...params,test:false,expectedApp});
+        if(result.userId!==expectedSeller)throw Error("provider owner mismatch");
         checked(await timed(db.from("nave_mp_orders").update({mp_order_id:result.id,checkout_url:result.url,mp_user_id:result.userId,mp_app_id:result.appId}).eq("ride_id",o.ride_id).eq("status","pending").is("mp_order_id",null)));
         if(req.body.remember==="1"&&req.body.reuse!=="1")await rememberEmail(o.passenger_contact_id,email);
         return res.redirect(303,result.url);
@@ -137,20 +164,26 @@ function createMpService(db,env=process.env,fetcher=fetch){
       if(!verifySignature({signature:req.get("x-signature"),requestId:req.get("x-request-id"),dataId:id,secret}))return res.sendStatus(403);
       try{
         if(isTest){if(!testToken||req.body?.live_mode!==false)return res.sendStatus(403);const order=await makeClient(testToken,fetcher).get(id);if(order.id!==id)return res.sendStatus(503);console.log("NAVE MP signed sandbox webhook verified: "+id);return res.sendStatus(200);}
-        if(!enabled()||req.body?.live_mode!==true)return res.sendStatus(403);
+        if(!canReconcile()||req.body?.live_mode!==true)return res.sendStatus(403);
         await reconcile(id);return res.sendStatus(200);
       }catch{return res.sendStatus(503);}
     });
   }
   let busy=false;
   async function poll(){
-    if(!enabled()||busy)return;busy=true;
+    if(!canReconcile()||busy)return;busy=true;
     try{
       const rows=checked(await timed(db.from("nave_mp_orders").select("mp_order_id").in("status",["pending","paid"]).not("mp_order_id","is",null).gte("created_at",new Date(Date.now()-48*3600000).toISOString()).order("provider_status_at",{ascending:true,nullsFirst:true}).limit(8)));
       for(const row of rows||[])try{await reconcile(row.mp_order_id);}catch{console.warn("NAVE MP payment check pending");}
     }catch{console.warn("NAVE MP reconciliation unavailable");}finally{busy=false;}
   }
-  function start(){if(!enabled())return;const timer=setInterval(poll,60000);timer.unref();}
-  return {mount,paymentLink,start,testProbe,enabled,forgetEmail,probe:()=>probe};
+  function start(){
+    if(productionCredential()){
+      void liveProbe().then(status=>console.log("NAVE MP production readiness: "+status));
+      const probeTimer=setInterval(()=>void liveProbe(),5*60*1000);probeTimer.unref();
+    }
+    if(canReconcile()){const timer=setInterval(poll,60000);timer.unref();}
+  }
+  return {mount,paymentLink,start,testProbe,enabled,readyForNew,liveProbe,liveStatus,forgetEmail,probe:()=>probe};
 }
 module.exports={createMpService};
