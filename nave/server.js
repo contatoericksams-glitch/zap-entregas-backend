@@ -9,7 +9,7 @@ const { createFullAiPilot, aiPilotConfigured } = require("./full-ai-pilot");
 
 const { mountCommercialDriver } = require("./commercial-driver");
 const { startCommercialNotices } = require("./commercial-notices");
-const {requestReceipt,startReceiptDelivery}=require("./ride-receipt");
+const {requestReceipt,startReceiptDelivery,processReceiptStatus}=require("./ride-receipt");
 const {createMpService}=require("./mp-service");
 const path = require("node:path");
 const app = express();
@@ -133,6 +133,11 @@ async function processWebhook(payload) {
     for (const change of entry.changes || []) {
       const value = change.value || {};
       if (value.metadata?.phone_number_id !== config.phoneNumberId) continue;
+      // Status-only callbacks do not create contacts, trigger the bot or send a new message.
+      // Validate the webhook HMAC and the business phone before correlating receipts.
+      if(process.env.NAVE_RIDE_RECEIPTS === "true") {
+        for(const status of value.statuses || []) await processReceiptStatus(supabase,status);
+      }
       for (const message of value.messages || []) {
         const from = userPhone(message.from);
         if (!from || !message.id) continue;
@@ -167,7 +172,7 @@ async function processWebhook(payload) {
           await sendWhatsAppMessage(message.from,await mp.paymentLink(contactId));
         } else if (process.env.NAVE_COMMERCIAL_DISPATCH === "true" && process.env.NAVE_RIDE_RECEIPTS === "true" &&
             message.type === "text" && /^RECIBO\s*$/i.test(String(message.text?.body||"").trim())) {
-          await requestReceipt(supabase,config,contactId,message.from,sendWhatsAppMessage);
+          await requestReceipt(supabase,config,contactId,message.from,sendWhatsAppMessage,message.id);
         } else if (message.type === "text" || message.type === "location" || message.type === "interactive") {
           const passengerButton = message.type === "interactive" &&
             /^(?:nave_point_(?:yes|no)_[a-f0-9]{24}|nave_lugar_[a-f0-9]{14}_\d{1,5}|nave_book_(?:pix_|card_)?[0-9a-f-]{36})$/.test(message.interactive?.button_reply?.id||"");
