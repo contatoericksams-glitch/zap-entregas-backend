@@ -26,7 +26,7 @@ async function request(url,{body,method=body?"POST":"GET"}={}){
   if(!r.ok)throw Object.assign(Error("central"),{status:r.status});
   return r.json();
 }
-function clearSensitive(){ $("totp-secret").textContent="";$("secret-box").hidden=true;$("enrollment-code").value="";$("totp").value="";$("password").value="";$("reset-central-password").value="";$("reset-central-confirm").value="";$("factor").replaceChildren(); }
+function clearSensitive(){ $("totp-secret").textContent="";$("secret-box").hidden=true;$("enrollment-code").value="";$("totp").value="";$("password").value="";$("reset-central-password").value="";$("reset-central-confirm").value="";$("reset-central-totp").value="";$("factor").replaceChildren(); }
 function showLogin(){
   serial++;
   clearSensitive();dashboardSession=null;currentDriver=null;
@@ -67,11 +67,12 @@ $("recover-central-form").addEventListener("submit",async e=>{
   catch(err){say(statusText(err));}finally{button.disabled=false;}
 });
 $("reset-central-form").addEventListener("submit",async e=>{
-  e.preventDefault();const button=e.currentTarget.querySelector("button"),password=$("reset-central-password").value,confirm=$("reset-central-confirm").value;
+  e.preventDefault();const button=e.currentTarget.querySelector("button"),password=$("reset-central-password").value,confirm=$("reset-central-confirm").value,totp=$("reset-central-totp").value;
   if(password!==confirm||password.length<12||new TextEncoder().encode(password).length>72){say("As senhas devem coincidir e ter de 12 a 72 bytes.");return;}
-  button.disabled=true;$("reset-central-password").value="";$("reset-central-confirm").value="";
-  try{await request("senha/redefinir",{body:{code:recoveryCode,password}});recoveryCode=null;showLogin();say("Senha redefinida. Entre novamente e confirme seu autenticador.",true);}
-  catch(err){say(err.status===422?"O provedor não autorizou a troca de senha. Solicite novo link ou contate o responsável pela conta.":"Não foi possível redefinir. Solicite novo link neste navegador.");}finally{button.disabled=false;}
+  if(!/^\d{6}$/.test(totp)){say("Digite os seis dígitos atuais do autenticador.");return;}
+  button.disabled=true;$("reset-central-password").value="";$("reset-central-confirm").value="";$("reset-central-totp").value="";
+  try{await request("senha/redefinir",{body:{code:recoveryCode,password,totp}});recoveryCode=null;showLogin();say("Senha redefinida. Entre novamente e confirme seu autenticador.",true);}
+  catch(err){recoveryCode=null;showLogin();say(err.status===409?"Há mais de um autenticador ou nenhum disponível. Contate o responsável pela conta.":err.status===422?"O provedor não autorizou a troca. Solicite novo link ou contate o responsável pela conta.":"Código não confirmado ou link inválido. Solicite um novo link neste navegador e use o código atual do autenticador.");}finally{button.disabled=false;}
 });
 $("enroll-form").addEventListener("submit",async ev=>{
   ev.preventDefault();const button=ev.currentTarget.querySelector("button");button.disabled=true;
