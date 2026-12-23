@@ -1,0 +1,20 @@
+# Cadastro de motorista — confirmação do telefone por WhatsApp
+Funcionalidade desativada por padrão. Não executar rollout antes de autorização da cobrança. Os cadastros em andamento continuam no método anterior; apenas novas inscrições usam o OTP se habilitado. Não altera aprovação, despacho, pagamentos ou PIN.
+
+## Pré-requisitos
+1. Meta Business Manager do mesmo WABA que possui `META_PHONE_NUMBER_ID`: criar e aguardar aprovação do template `nave_motorista_codigo`, categoria AUTHENTICATION, idioma Português (Brasil) pt_BR, texto padrão de autenticação, recomendação de segurança, validade 5 minutos, botão OTP COPY_CODE ("Copiar código"). Não enviar template para aprovação por este PR. Exemplo para criação no gerenciador/API:
+```json
+{"name":"nave_motorista_codigo","language":"pt_BR","category":"AUTHENTICATION","components":[{"type":"BODY","add_security_recommendation":true},{"type":"FOOTER","code_expiration_minutes":5},{"type":"BUTTONS","buttons":[{"type":"OTP","otp_type":"COPY_CODE","text":"Copiar código"}]}]}
+```
+Permissão de gerenciamento `whatsapp_business_management` para criar/consultar templates; token de envio `whatsapp_business_messaging` autorizado para o número comercial. Confirmar status APPROVED e categoria AUTHENTICATION antes da ativação. Mensagens POST /{PHONE_NUMBER_ID}/messages usam template acima, idioma pt_BR, mesmo código no body e no botão URL índice 0. Consulte [referência oficial de templates](https://developers.facebook.com/docs/graph-api/reference/whats-app-business-account/message_templates/) e [envio oficial](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview).
+2. Aplicar migration `20261223210000_driver_phone_otp.sql` antes de publicar este código, preservando migration de inscrição anterior. Mantenha `NAVE_DRIVER_ONBOARDING_PHONE_OTP=false` até confirmar template e autorizar custo.
+3. Em ambiente seguro do Render, definir:
+- `NAVE_PHONE_OTP_SECRET`: 32 bytes aleatórios em 64 caracteres hexadecimais, dedicados a esta funcionalidade. Não usar token da Meta ou chave de PIN.
+- `NAVE_PHONE_OTP_TEMPLATE=nave_motorista_codigo`
+- `NAVE_PHONE_OTP_TEMPLATE_ID`: ID do template aprovado. O serviço verifica via Graph nome, pt_BR, APPROVED e AUTHENTICATION a cada verificação do número oficial (token precisa acesso de gerenciamento de template também).
+- `NAVE_PHONE_OTP_COST_CENTS`: teto conservador inteiro em centavos BRL por envio, incluindo câmbio, tributos e intermediários. A API não informa preço na resposta; confirmar tarifa vigente e configurar margem. Nunca configure abaixo do custo máximo esperado.
+- `NAVE_PHONE_OTP_DAILY_CAP_CENTS`: orçamento inteiro em centavos BRL por dia UTC explicitamente autorizado. Teto adicional fixo de 50 solicitações/dia, 5/minuto, 3 por telefone/24h, 3 por inscrição, intervalo 90s. Toda tentativa reservada conta integralmente, inclusive timeout/erro; não há retry automático. A cota local limita o valor **reservado**, não é garantia da conta Meta inteira nem substitui o limite de faturamento do provedor. Rate e orçamento ausentes/inválidos: nenhum envio.
+- `NAVE_DRIVER_ONBOARDING_PHONE_OTP=true` somente após os passos anteriores.
+- `NAVE_DRIVER_ONBOARDING_EMAIL_OTP` segue independente e só pode ser ativada após confirmação real de SMTP/email OTP.
+4. O número digitado deve incluir DDD e nove dígitos móveis; não acrescentamos silenciosamente um dígito a um destinatário informado. IDs legados brasileiros sem o nono dígito são comparados com o formato canônico para evitar duplicidade, inclusive no finalize. A Meta pode apresentar um número de WhatsApp legada; não tente enviar outro número automaticamente.
+5. Em caso de interrupção, desligue a flag. Cadastros que já começaram com código não migrarão silenciosamente para outra prova; aguardar retomada. Confirmação de telefone não confirma e-mail ou identidade. Continuam necessários e-mail verificado, revisão independente e convite do dispositivo antes de PIN/documentos. Códigos de 6 dígitos são gerados por CSPRNG e só hash HMAC persistido, expiram em 5 min ou 5 erros. Não registrar payloads de envio, respostas ou OTP. O navegador precisa permanecer o mesmo.
