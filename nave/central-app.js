@@ -5,6 +5,7 @@ let tab="motoristas",page=0,more=false,busy=false,currentDriver=null,serial=0;
 let dashboardSession=null;
 const stateLabels={
   pending:"Pendente",under_review:"Em revisão",approved:"Aprovado documentalmente",rejected:"Rejeitado",
+  awaiting_whatsapp:"Aguardando WhatsApp",awaiting_email:"Aguardando e-mail",awaiting_admin:"Aguardando convite da Central",authorized:"Convite autorizado",invite_issued:"Convite emitido",
   suspended:"Suspenso",expired:"Expirado",inactive:"Inativo",dispatching:"Buscando motorista",
   accepted:"Aceita",arriving:"Chegada ao embarque",in_progress:"Em andamento",completed:"Concluída",
   cancelled:"Cancelada",canceled:"Cancelada",draft:"Rascunho",quoted:"Cotada",paid:"Pagamento registrado",
@@ -87,6 +88,7 @@ $("close-detail").addEventListener("click",()=>{$("detail").hidden=true;currentD
 
 const tabMeta={
   motoristas:["Motoristas","Cadastros reais da base NAVE. A decisão sobre cada arquivo depende da conferência humana e revisão independente."],
+  inscricoes:["Inscrições e PIN","Acompanhe a prova de contato iniciada pelo candidato. Autorizar o convite permite criar PIN neste navegador, não aprova o motorista, não comprova identidade documental e não libera corridas."],
   corridas:["Corridas, pagamentos e repasses","Somente corridas comerciais registradas. Não são exibidos endereços ou mensagens dos passageiros. Confirmado significa conciliação registrada no sistema, não comprovante enviado pelo cliente. O repasse é apenas acompanhamento de valores brutos; não há transferência nem cálculo de comissão aqui."],
   auditoria:["Histórico de revisão","Mudanças de estado registradas pela base, com identificador do responsável e data/hora."]
 };
@@ -101,6 +103,29 @@ function driverRow(row){
     "Enviado em "+date(row.submitted_at)+(row.own?" · Seu próprio cadastro (somente leitura)":""),
     row.status,control("Abrir revisão",()=>openDriver(row.user_id)));
 }
+
+function inscriptionRow(row){
+  const box=recordTitle(row.full_name,"Inscrição "+date(row.created_at)+" · "+row.email_masked+" · "+row.phone_masked,row.status);
+  box.append(el("small","WhatsApp: "+(row.whatsapp_verified?"número confirmado":"pendente")+" · E-mail: "+(row.email_verified?"confirmado":"pendente")));
+  if(row.reviewed_at)box.append(el("small","Decisão "+date(row.reviewed_at)+" · Responsável "+row.reviewed_by));
+  if(row.own)box.append(el("small","Seu próprio cadastro: somente outro responsável pode autorizar convite."));
+  if(!row.own&&row.status==="awaiting_admin"&&row.whatsapp_verified&&row.email_verified){
+    const actions=el("div",null,"actions");
+    actions.append(control("Autorizar criação do PIN",()=>reviewInscription(row.id,"authorized"),"primary"),
+      control("Rejeitar convite",()=>reviewInscription(row.id,"rejected"),"quiet negative"));
+    box.append(actions);
+  }
+  return box;
+}
+async function reviewInscription(id,decision){
+  if(busy||!dashboardSession)return;
+  if(!window.confirm(decision==="authorized"?"Autorizar SOMENTE o convite de dispositivo para envio posterior de documentos? Conferi os dados e os contatos verificados. A aprovação documental do motorista permanece pendente.":"Rejeitar este convite de dispositivo? Esta decisão será registrada."))return;
+  busy=true;
+  try{await request("inscricoes/"+id+"/decidir",{body:{decision,reviewed:true}});say("Decisão de convite registrada.",true);await loadTab();}
+  catch(e){if(e.status===401||e.status===403)showLogin();say(statusText(e));}
+  finally{busy=false;}
+}
+
 function rideRow(row){
   const p=row.payment, box=recordTitle("Corrida "+row.id.slice(0,8),date(row.created_at)+" · Motorista "+(row.accepted_driver_id?row.accepted_driver_id.slice(0,8):"não definido"),row.status);
   box.append(el("p","Valor cotado: "+money(row.fare_quote_cents)+" · Distância cotada: "+(row.route_distance_m==null?"—":(row.route_distance_m/1000).toFixed(2)+" km")));
@@ -123,7 +148,7 @@ async function loadTab(){
     const d=await request(tab+"?page="+page);
     if(run!==serial||!dashboardSession)return;
     more=d.hasMore;$("page").textContent="Página "+(page+1);
-    const renderer={motoristas:driverRow,corridas:rideRow,auditoria:auditRow}[tab];
+    const renderer={motoristas:driverRow,inscricoes:inscriptionRow,corridas:rideRow,auditoria:auditRow}[tab];
     $("results").replaceChildren(...(d.rows.length?d.rows.map(renderer):[el("p","Nenhum registro nesta lista.","muted")]));
     $("prev").disabled=page===0;$("next").disabled=!more;
   }catch(e){if(run!==serial)return;if(e.status===401||e.status===403)showLogin();say(statusText(e));}

@@ -280,6 +280,27 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
     return respond(res,result,page);
   }));
 
+
+  app.get("/central/api/inscricoes",protect(async(req,res,s)=>{
+    const page=getPage(req);if(page===null)return res.sendStatus(400);
+    const list=read(await paged(db.from("nave_driver_onboarding").select("id,full_name,email,phone_e164,status,created_at,expires_at,whatsapp_verified_at,email_verified_at,auth_user_id,reviewed_at,reviewed_by").order("created_at",{ascending:false}).order("id"),page));
+    const maskEmail=email=>{const [local,domain]=String(email||"").split("@");return domain?local.slice(0,1)+"•••@"+domain:"—";};
+    const maskPhone=phone=>phone?"+••••••"+String(phone).slice(-4):"—";
+    return respond(res,list.map(r=>({id:r.id,full_name:r.full_name,email_masked:maskEmail(r.email),phone_masked:maskPhone(r.phone_e164),
+      status:Date.parse(r.expires_at)<=Date.now()?"expired":r.status,created_at:r.created_at,whatsapp_verified:Boolean(r.whatsapp_verified_at),
+      email_verified:Boolean(r.email_verified_at),own:r.auth_user_id===s.user,reviewed_at:r.reviewed_at,reviewed_by:r.reviewed_by})),page);
+  }));
+  app.post("/central/api/inscricoes/:id/decidir",protect(async(req,res,s)=>{
+    const id=req.params.id,decision=req.body?.decision;if(!UUID.test(id)||!["authorized","rejected"].includes(decision)||req.body?.reviewed!==true)return res.sendStatus(400);
+    const row=read(await timed(db.from("nave_driver_onboarding").select("status,auth_user_id,whatsapp_verified_at,email_verified_at").eq("id",id).maybeSingle()));
+    if(!row)return res.sendStatus(404);
+    if(row.auth_user_id===s.user)return res.sendStatus(403);
+    if(row.status!=="awaiting_admin"||!row.whatsapp_verified_at||!row.email_verified_at)return res.sendStatus(409);
+    const ok=read(await timed(s.client.rpc("nave_admin_decide_onboarding",{p_id:id,p_decision:decision})));
+    if(!ok)return res.sendStatus(409);
+    return res.json({reviewed:true});
+  },true));
+
   app.get("/central/api/auditoria",protect(async(req,res)=>{
     const page=getPage(req);if(page===null)return res.sendStatus(400);
     const rows=read(await paged(db.from("nave_review_audit").select("id,actor_id,driver_id,record_kind,record_id,old_status,new_status,occurred_at").order("occurred_at",{ascending:false}).order("id",{ascending:false}),page));
