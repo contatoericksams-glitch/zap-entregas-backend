@@ -1,8 +1,8 @@
 "use strict";
 const $=id=>document.getElementById(id);
 const api="/api/motorista/inscricao/";
-const panels=["start","whatsapp","email-step","pending","authorized","activated","ended"];
-let current="new",busy=false,serial=0;
+const panels=["start","whatsapp","phone-step","email-step","pending","authorized","activated","ended"];
+let current="new",busy=false,serial=0,phoneChallengeId=null;
 const displayError=e=>e.status===429?"Muitas tentativas. Aguarde antes de continuar.":e.status===409?"Não foi possível continuar. Confirme a situação com a Central, especialmente se já tinha cadastro ou veículo registrado.":e.status===401?"Código não confirmado. Revise e tente novamente.":e.status===400?"Revise os dados informados.":e.status===404?"A inscrição está temporariamente fechada. Nenhum cadastro foi liberado.":"A etapa está temporariamente indisponível. Não faça outro cadastro; atualize a situação.";
 function message(s){$("notice").textContent=s||"";}
 async function request(endpoint,body){
@@ -17,6 +17,10 @@ function render(view){
   switch(current){
     case "new": $("start").hidden=false;break;
     case "awaiting_whatsapp":
+      if(view.phoneOtp){
+        $("phone-step").hidden=false;$("phone-ready").hidden=!view.phoneOtpAvailable;$("phone-unavailable").hidden=Boolean(view.phoneOtpAvailable);
+        phoneChallengeId=view.phoneChallengeId||null;$("phone-verify-form").hidden=!phoneChallengeId;break;
+      }
       $("whatsapp").hidden=false;
       if(typeof view.whatsappUrl==="string"&&/^https:\/\/wa\.me\/55\d{10,11}\?text=CADASTRO%20MOTORISTA%20[A-Za-z0-9_-]{22}$/.test(view.whatsappUrl))$("wa-link").href=view.whatsappUrl;
       else $("wa-link").removeAttribute("href");
@@ -47,6 +51,18 @@ $("start-form").addEventListener("submit",e=>{
     const response=await request("iniciar",{name:$("name").value,email:$("email").value,make:$("make").value,model:$("model").value,plate:$("plate").value,year:Number($("year").value),electric:$("electric").checked,consent:$("consent").checked});
     if(response.status!=="new")form.reset();render(response);
   });
+});
+$("phone-send-form").addEventListener("submit",e=>{
+  e.preventDefault();const button=e.currentTarget.querySelector("button");
+  perform(button,async()=>{
+    const r=await request("telefone/enviar",{phone:$("phone-number").value,consent:$("phone-consent").checked});
+    phoneChallengeId=r.challengeId;$("phone-verify-form").hidden=false;
+    message("Código solicitado pelo WhatsApp. Digite os seis números aqui. Não responda à mensagem.");
+  });
+});
+$("phone-verify-form").addEventListener("submit",e=>{
+  e.preventDefault();const button=e.currentTarget.querySelector("button"),code=$("phone-otp").value;$("phone-otp").value="";
+  perform(button,async()=>render(await request("telefone/verificar",{id:phoneChallengeId,code})));
 });
 $("send-email").addEventListener("click",()=>perform($("send-email"),async()=>{
   await request("email/enviar",{});message("Código solicitado. Abra seu e-mail e confira também a pasta de spam. Aguarde antes de solicitar outro.");
