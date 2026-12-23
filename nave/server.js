@@ -31,7 +31,7 @@ const supabase = config.supabaseUrl && config.supabaseServiceRole
   })
   : null;
 const driverPilot = supabase ? createDriverPilot(supabase, sendWhatsAppMessage) : null;
-const handlePassengerMessage = supabase ? createPassengerFlow(supabase) : null;
+const handlePassengerMessage = supabase ? createPassengerFlow(supabase,{paymentReady:()=>mp.enabled()}) : null;
 const handleFullAiPilot = createFullAiPilot({env:process.env,fetcher:fetch});
 
 app.use(express.json({
@@ -170,7 +170,7 @@ async function processWebhook(payload) {
           await requestReceipt(supabase,config,contactId,message.from,sendWhatsAppMessage);
         } else if (message.type === "text" || message.type === "location" || message.type === "interactive") {
           const passengerButton = message.type === "interactive" &&
-            /^(?:nave_point_(?:yes|no)_[a-f0-9]{24}|nave_lugar_[a-f0-9]{14}_\d{1,5}|nave_book_[0-9a-f-]{36})$/.test(message.interactive?.button_reply?.id||"");
+            /^(?:nave_point_(?:yes|no)_[a-f0-9]{24}|nave_lugar_[a-f0-9]{14}_\d{1,5}|nave_book_(?:pix_|card_)?[0-9a-f-]{36})$/.test(message.interactive?.button_reply?.id||"");
           const pilotReply = process.env.NAVE_COMMERCIAL_DISPATCH !== "true" && (message.type === "text" || (message.type === "interactive" && !passengerButton))
             ? await driverPilot.handleDriverMessage(from, contactId, message)
             : null;
