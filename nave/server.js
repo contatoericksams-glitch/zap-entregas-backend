@@ -31,7 +31,7 @@ const supabase = config.supabaseUrl && config.supabaseServiceRole
   })
   : null;
 const driverPilot = supabase ? createDriverPilot(supabase, sendWhatsAppMessage) : null;
-const handlePassengerMessage = supabase ? createPassengerFlow(supabase,{paymentReady:()=>mp.enabled()}) : null;
+const handlePassengerMessage = supabase ? createPassengerFlow(supabase,{paymentReady:()=>mp.readyForNew()}) : null;
 const handleFullAiPilot = createFullAiPilot({env:process.env,fetcher:fetch});
 
 app.use(express.json({
@@ -56,7 +56,7 @@ app.get("/healthz", (_req, res) => res.status(200).json({
   quoteMode: "primeira-classe-confirmed-pins", addressSuggestions:"local-2026-12", addressPinFallback:true, cnefeAddressIndex:true, destinationInput:"address-or-place", routingRetry:true, publicRouteProbe,
   commercialRidesEnabled: canReceive() && process.env.NAVE_COMMERCIAL_DISPATCH === "true",
   aiPilotConfigured: aiPilotConfigured(process.env),
-  mercadoPagoConnection:mp.probe(),mercadoPagoEnabled:mp.enabled(),
+  mercadoPagoConnection:mp.probe(),mercadoPagoEnabled:mp.enabled(),mercadoPagoProduction:mp.liveStatus(),
 }));
 
 app.get("/webhook", (req, res) => {
@@ -216,9 +216,9 @@ async function boot() {
   app.listen(config.port, "0.0.0.0", () => {
     console.log("NAVE WhatsApp server ready");
     void mp.testProbe().then(status=>console.log("NAVE Mercado Pago connection: "+status));
+    mp.start();
     if (canReceive() && process.env.NAVE_COMMERCIAL_DISPATCH === "true") {
       startCommercialNotices(supabase,sendWhatsAppMessage,mp.enabled()?mp.paymentLink:undefined);
-      mp.start();
       if (process.env.NAVE_RIDE_RECEIPTS === "true") startReceiptDelivery(supabase,config);
     }
     if(typeof probePublicRoute==="function") {
