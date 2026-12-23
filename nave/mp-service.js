@@ -1,0 +1,130 @@
+"use strict";
+const crypto=require("node:crypto");
+const express=require("express");
+const {money,emailValid,orderId,makeClient,inspectCreated,classify,verifySignature}=require("./mp-client");
+const BASE="https://nave-whatsapp-backend.onrender.com";
+const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const timed=q=>q.abortSignal(AbortSignal.timeout(8000));
+const checked=q=>{if(q.error)throw Error("payment db unavailable");return q.data;};
+const cleanUrl=(url,id)=>{try{const u=new URL(url);return u.protocol==="https:"&&u.hostname==="www.mercadopago.com.br"&&u.pathname==="/checkout/v1/redirect"&&u.searchParams.get("order_id")===id?u.href:null;}catch{return null;}};
+const page=(res,status,title,body)=>res.status(status).set({"Cache-Control":"no-store","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'","X-Content-Type-Options":"nosniff"}).type("html").send('<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NAVE | Pagamento</title><style>body{background:#101b2b;color:white;font:16px system-ui;max-width:420px;margin:12vh auto;padding:22px}h1{letter-spacing:.08em;font-size:26px}main{background:#1c2f45;padding:24px;border-radius:20px}input,button{box-sizing:border-box;width:100%;padding:14px;border-radius:10px;margin-top:10px;font:inherit}button{background:#42d6ba;border:0;color:#101b2b;font-weight:700}small{color:#ccd8e3}</style><main><h1>NAVE</h1><h2>'+title+'</h2>'+body+'</main></html>');
+function createMpService(db,env=process.env,fetcher=fetch){
+  const testToken=env.MERCADO_PAGO_TEST_ACCESS_TOKEN||"";
+  const liveToken=env.MERCADO_PAGO_ACCESS_TOKEN||"";
+  const liveSecret=env.MERCADO_PAGO_WEBHOOK_SECRET||"";
+  const testSecret=env.MERCADO_PAGO_TEST_WEBHOOK_SECRET||"";
+  const expectedApp=env.MERCADO_PAGO_EXPECTED_APP_ID||"";
+  const enabled=()=>Boolean(db&&env.NAVE_COMMERCIAL_DISPATCH==="true"&&env.NAVE_MP_PAYMENTS==="true"&&
+    liveToken&&liveSecret&&expectedApp&&!liveToken.startsWith("TEST-")&&liveToken!==testToken);
+  const allowCard=()=>env.NAVE_MP_ALLOW_CARD==="true";
+  const client=()=>makeClient(liveToken,fetcher);
+  let probe="not_configured";
+  async function testProbe(){
+    if(!testToken)return probe;
+    try{
+      const t=makeClient(testToken,fetcher);
+      const methods=await t.methods();
+      if(!Array.isArray(methods)||!methods.some(m=>m.id==="pix")) {probe="authenticated_pix_not_listed";return probe;}
+      probe="authenticated_pix_listed";
+      if(env.NAVE_MP_SANDBOX_PROBE!=="true")return probe;
+      // Stable idempotency key; one unpaid sandbox checkout order only. No live ride association.
+      const params={reference:"nave-sandbox-20261223-v1",amount:100,email:"nave-sandbox@example.com",available:methods};
+      const raw=await t.create(params,"f14119ce-0904-4c73-915c-61df51556d07");
+      const ref=inspectCreated(raw,{...params,test:true});
+      const reread=await t.get(ref.id);
+      if(reread.id!==ref.id||reread.external_reference!==params.reference||reread.status!=="created")throw Error("sandbox read mismatch");
+      probe="sandbox_order_created_and_verified";return probe;
+    }catch(e){probe=e.httpStatus?"provider_http_"+e.httpStatus:"provider_validation_pending";return probe;}
+  }
+  async function paymentLink(contactId,rideId=null){
+    if(!enabled())return "O pagamento online ainda não está disponível. Fale com a central da NAVE.";
+    const rows=checked(await timed(db.rpc("nave_mp_get_payment_link",{p_contact:contactId,p_allow_card:allowCard(),p_ride:rideId})));
+    const p=rows?.[0];
+    if(!p)return "Não encontrei uma corrida sua pronta para pagamento.";
+    if(p.st==="paid")return "O pagamento da sua corrida já foi confirmado.";
+    if(p.st!=="pending"||!uuid.test(p.link_token||""))return "O pagamento precisa de revisão pela central. Não faça outro Pix.";
+    return "Sua corrida: R$ "+money(Number(p.amount_cents)).replace(".",",")+".\nPague com segurança: "+BASE+"/pagamento/"+p.link_token+"\nApós o pagamento, a NAVE verifica a confirmação automaticamente.";
+  }
+  async function loadLink(token) {
+    const o=checked(await timed(db.from("nave_mp_orders").select("*").eq("link_token",token).maybeSingle()));
+    if(!o)return null;
+    if(["review","refunded","charged_back"].includes(o.status))return o;
+    const r=checked(await timed(db.from("nave_wa_ride_requests").select("status,quote_is_test_only,fare_quote_cents").eq("id",o.ride_id).maybeSingle()));
+    if(!r||r.quote_is_test_only!==false||!["accepted","arriving","in_progress","completed"].includes(r.status)||Number(r.fare_quote_cents)!==Number(o.amount_cents))return null;
+    const existing=checked(await timed(db.from("nave_wa_payment_reconciliations").select("ride_id").eq("ride_id",o.ride_id).maybeSingle()));
+    if(existing)return {...o,status:"paid"};
+    if(Date.now()-Date.parse(o.created_at)>24*3600000)return {...o,status:"expired"};
+    return o;
+  }
+  async function reconcile(id){
+    const row=checked(await timed(db.from("nave_mp_orders").select("*").eq("mp_order_id",id).maybeSingle()));
+    if(!row)return "not_found";
+    const raw=await client().get(id);
+    const result=classify(raw,row,row.allow_card===true);
+    if(result.kind==="paid")return checked(await timed(db.rpc("nave_mp_record_payment",{p_order:id,p_reference:result.reference,p_amount:result.amount,p_method:result.method})));
+    if(result.kind!=="pending"){
+      const state=["canceled","expired","failed","refunded","charged_back"].includes(result.kind)?result.kind:"review";
+      checked(await timed(db.from("nave_mp_orders").update({status:state,provider_status_at:new Date().toISOString()}).eq("ride_id",row.ride_id)));
+    }
+    if(result.kind==="pending")checked(await timed(db.from("nave_mp_orders").update({provider_status_at:new Date().toISOString()}).eq("ride_id",row.ride_id)));
+    return result.kind;
+  }
+  function mount(app){
+    app.get("/pagamento/:token",async(req,res)=>{
+      if(!enabled()||!uuid.test(req.params.token))return res.sendStatus(404);
+      try{
+        const o=await loadLink(req.params.token);
+        if(!o)return page(res,404,"Pagamento indisponível","<p>Consulte a central da NAVE.</p>");
+        if(o.status==="paid")return page(res,200,"Pagamento confirmado","<p>Obrigado! Seu recibo será emitido após concluir a corrida.</p>");
+        if(o.status!=="pending")return page(res,409,"Pagamento em revisão","<p>Não faça um segundo pagamento. Consulte a central.</p>");
+        if(o.mp_order_id){const url=cleanUrl(o.checkout_url,o.mp_order_id);if(url)return res.redirect(303,url);return res.sendStatus(503);}
+        return page(res,200,"R$ "+money(Number(o.amount_cents)).replace(".",","),'<p>Informe seu e-mail, exigido pelo Mercado Pago para iniciar o pagamento.</p><form method="post"><label>E-mail<input type="email" name="email" maxlength="128" required autocomplete="email"></label><button>Continuar no Mercado Pago</button></form><small>Não pedimos cartão ou senha aqui. O e-mail será enviado ao Mercado Pago para processar a cobrança.</small>');
+      }catch{return res.sendStatus(503)}
+    });
+    app.post("/pagamento/:token",express.urlencoded({extended:false,limit:"2kb"}),async(req,res)=>{
+      if(!enabled()||!uuid.test(req.params.token)||!emailValid(req.body?.email))return res.sendStatus(400);
+      if(req.get("origin")&&req.get("origin")!==BASE)return res.sendStatus(403);
+      try{
+        let o=await loadLink(req.params.token);
+        if(!o||o.status!=="pending")return res.redirect(303,BASE+"/pagamento/"+req.params.token);
+        if(o.mp_order_id){const url=cleanUrl(o.checkout_url,o.mp_order_id);return url?res.redirect(303,url):res.sendStatus(503);}
+        const email=req.body.email.trim().toLowerCase();
+        const hash=crypto.createHmac("sha256",liveSecret).update(o.link_token+"|"+email).digest("hex");
+        if(!o.email_hash){
+          const won=checked(await timed(db.from("nave_mp_orders").update({email_hash:hash}).eq("ride_id",o.ride_id).is("email_hash",null).eq("status","pending").select("*").maybeSingle()));
+          o=won||await loadLink(req.params.token);
+        }
+        if(!o||o.status!=="pending"||o.email_hash!==hash)return page(res,409,"Já existe uma tentativa","<p>Use o mesmo e-mail informado anteriormente ou consulte a central.</p>");
+        if(o.mp_order_id){const url=cleanUrl(o.checkout_url,o.mp_order_id);return url?res.redirect(303,url):res.sendStatus(503);}
+        const mp=client(),available=await mp.methods();
+        const params={reference:o.external_reference,amount:Number(o.amount_cents),email,allowCard:o.allow_card,available};
+        const result=inspectCreated(await mp.create(params,o.link_token),{...params,test:false,expectedApp});
+        checked(await timed(db.from("nave_mp_orders").update({mp_order_id:result.id,checkout_url:result.url,mp_user_id:result.userId,mp_app_id:result.appId}).eq("ride_id",o.ride_id).eq("status","pending").is("mp_order_id",null)));
+        return res.redirect(303,result.url);
+      }catch{return page(res,503,"Pagamento ainda não iniciado","<p>Tente novamente com o mesmo e-mail. Não faça transferências avulsas.</p>")}
+    });
+    app.post("/webhook/mercadopago",async(req,res)=>{
+      const id=req.query["data.id"], isTest=typeof id==="string"&&id.startsWith("ORDTST");
+      if(!orderId(id)||req.body?.data?.id!==id||req.body?.type!=="order")return res.sendStatus(400);
+      // Test and production never share credentials or reconciliation.
+      const secret=isTest?testSecret:liveSecret;
+      if(!verifySignature({signature:req.get("x-signature"),requestId:req.get("x-request-id"),dataId:id,secret}))return res.sendStatus(403);
+      try{
+        if(isTest){if(!testToken)return res.sendStatus(503);await makeClient(testToken,fetcher).get(id);return res.sendStatus(200);}
+        if(!enabled()||req.body?.live_mode!==true)return res.sendStatus(403);
+        await reconcile(id);return res.sendStatus(200);
+      }catch{return res.sendStatus(503);}
+    });
+  }
+  let busy=false;
+  async function poll(){
+    if(!enabled()||busy)return;busy=true;
+    try{
+      const rows=checked(await timed(db.from("nave_mp_orders").select("mp_order_id").in("status",["pending","paid"]).not("mp_order_id","is",null).gte("created_at",new Date(Date.now()-48*3600000).toISOString()).order("provider_status_at",{ascending:true,nullsFirst:true}).limit(8)));
+      for(const row of rows||[])try{await reconcile(row.mp_order_id);}catch{console.warn("NAVE MP payment check pending");}
+    }catch{console.warn("NAVE MP reconciliation unavailable");}finally{busy=false;}
+  }
+  function start(){if(!enabled())return;const timer=setInterval(poll,60000);timer.unref();}
+  return {mount,paymentLink,start,testProbe,enabled,probe:()=>probe};
+}
+module.exports={createMpService};
