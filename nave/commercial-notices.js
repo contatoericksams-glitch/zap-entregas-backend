@@ -1,6 +1,6 @@
 "use strict";
 
-function startCommercialNotices(db, send) {
+function startCommercialNotices(db, send, paymentLink) {
   let working = false;
   const timed = (q) => q.abortSignal(AbortSignal.timeout(8000));
   function checked(r) {
@@ -30,6 +30,10 @@ function startCommercialNotices(db, send) {
         message = "Uma Nave aceitou sua corrida.\n\nMotorista: "+(name||"Motorista NAVE")+
           "\nVeículo: "+car.make+" "+car.model+"\nPlaca: "+car.plate+
           "\n\nConfira a placa antes de embarcar.";
+        if(paymentLink) {
+          try {message+="\n\n"+await paymentLink(r.passenger_contact_id,event.ride_id);}
+          catch{message+="\n\nSe quiser pagar, escreva PAGAR para receber o link.";}
+        }
       }
       await send(contact.phone_e164.slice(1),message);
     }
@@ -52,3 +56,4 @@ function startCommercialNotices(db, send) {
   void tick();
 }
 module.exports={startCommercialNotices};
+
