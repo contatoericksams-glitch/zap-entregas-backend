@@ -42,6 +42,7 @@ function makeClient(token,fetcher=fetch) {
   };
   return {
     methods:()=>request("/v1/payment_methods"),
+    me:()=>request("/users/me"),
     create:(params,key)=>request("/v1/orders","POST",orderBody(params),key),
     sandboxCreate:(params,key)=>{
       if(!params.reference.startsWith("nave-sandbox-")||!emailValid(params.email))throw Error("sandbox parameters");
