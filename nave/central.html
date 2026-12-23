@@ -15,7 +15,10 @@
     <label>Senha<input id="password" autocomplete="current-password" required type="password"></label>
     <button class="primary" type="submit">Entrar com segurança</button>
   </form>
+  <button id="forgot-central" class="quiet" type="button">Esqueci minha senha</button>
 </section>
+<section class="auth card" id="recover-central" hidden><p class="eyebrow">RECUPERAÇÃO DA CENTRAL</p><h1>Recuperar senha</h1><p class="muted">Informe seu e-mail administrativo. Se elegível, você receberá um link. Abra-o neste mesmo navegador em até 20 minutos. Seu autenticador continuará obrigatório.</p><form id="recover-central-form"><label>E-mail administrativo<input id="recover-central-email" type="email" autocomplete="email" maxlength="254" required></label><button class="primary" type="submit">Enviar link de recuperação</button></form><button id="recover-central-back" type="button" class="quiet">Voltar ao acesso</button></section>
+<section class="auth card" id="reset-central" hidden><p class="eyebrow">RECUPERAÇÃO DA CENTRAL</p><h1>Defina uma nova senha</h1><p class="muted">Use pelo menos 12 caracteres. O autenticador cadastrado não será alterado.</p><form id="reset-central-form"><label>Nova senha<input id="reset-central-password" type="password" autocomplete="new-password" minlength="12" maxlength="72" required></label><label>Repita a nova senha<input id="reset-central-confirm" type="password" autocomplete="new-password" minlength="12" maxlength="72" required></label><button class="primary" type="submit">Salvar nova senha</button></form><button id="reset-central-back" type="button" class="quiet">Cancelar</button></section>
 <section class="auth card" id="mfa" hidden>
   <p class="eyebrow">SEGUNDO FATOR</p><h1>Confirme sua identidade</h1>
   <div id="enroll" hidden><p class="muted">Primeiro acesso: use o código de ativação autorizado pelo responsável técnico. Em seguida, cadastre a chave TOTP no seu aplicativo autenticador.</p>

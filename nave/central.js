@@ -4,6 +4,8 @@ const {createHash,randomBytes,timingSafeEqual}=require("node:crypto");
 const {createClient}=require("@supabase/supabase-js");
 const ORIGIN="https://nave-whatsapp-backend.onrender.com";
 const COOKIE="__Host-nave-central";
+const RECOVERY_COOKIE="__Host-nave-central-recovery";
+const RECOVERY_URL=ORIGIN+"/central/";
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const OPAQUE=/^[A-Za-z0-9_-]{43}$/;
 const TYPES={
@@ -25,7 +27,7 @@ const cappedFetch=(url,init={})=>fetch(url,{...init,signal:init.signal?AbortSign
 const pageSize=30;
 
 function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
-  const sessions=new Map(), attempts=new Map();
+  const sessions=new Map(), attempts=new Map(), recoveryRate=new Map(), recovery=new Map();
   const ready=()=>{
     try {
       const endpoint=new URL(env.SUPABASE_URL);
@@ -45,7 +47,8 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
   function purge(){
     const now=Date.now();
     for(const [key,s] of sessions)if(s.expires<=now)sessions.delete(key);
-    for(const [key,a] of attempts)if(a.until<=now)attempts.delete(key);
+    for(const map of [attempts,recoveryRate])for(const [key,a] of map)if(a.until<=now)map.delete(key);
+    for(const [key,a] of recovery)if(a.until<=now)recovery.delete(key);
   }
   function session(req){
     const key=cookie(req);return OPAQUE.test(key||"")?sessions.get(sha(key)):null;
@@ -79,15 +82,15 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
     }
     return s;
   }
-  function limitLogin(email){
+  function limitLogin(email,rate=attempts){
     purge();
     const k=sha(email.toLowerCase()), glob="global";
     for(const [key,max] of [[k,5],[glob,30]]){
-      const a=attempts.get(key);if(a&&a.count>=max)return false;
+      const a=rate.get(key);if(a&&a.count>=max)return false;
     }
-    if(attempts.size>300)return false;
+    if(rate.size>300)return false;
     for(const key of [k,glob]){
-      const a=attempts.get(key)||{count:0,until:Date.now()+10*60*1000};a.count++;attempts.set(key,a);
+      const a=attempts.get(key)||{count:0,until:Date.now()+10*60*1000};a.count++;rate.set(key,a);
     }
     return true;
   }
@@ -114,6 +117,59 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
       return res.type(type).sendFile(path.join(__dirname,file));
     });
   }
+
+  const recoveryOpts={...opts,sameSite:"lax"};
+  async function authCall(endpoint,method,payload,token){
+    const url=new URL(env.SUPABASE_URL),key=env.SUPABASE_PUBLISHABLE_KEY||env.SUPABASE_ANON_KEY;
+    if(!ready()||url.username||url.password)throw Error("auth configuration");
+    return cappedFetch(url.origin+"/auth/v1/"+endpoint,{method,headers:{"Content-Type":"application/json",apikey:key,...(token?{Authorization:"Bearer "+token}:{})},body:JSON.stringify(payload),redirect:"error"});
+  }
+  function recoveryCookie(req){return (req.get("cookie")||"").split(/;\s*/).find(s=>s.startsWith(RECOVERY_COOKIE+"="))?.slice(RECOVERY_COOKIE.length+1);}
+  app.post("/central/api/senha/recuperar",route(async(req,res)=>{
+    const email=typeof req.body?.email==="string"?req.body.email.trim().toLowerCase():"";
+    if(email.length>254||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return res.sendStatus(400);
+    // Separate per-email and global limits; do not reveal account eligibility.
+    const accepted=()=>res.status(202).json({accepted:true});
+    if(!limitLogin(email,recoveryRate)||recovery.size>=100)return accepted();
+    const verifier=randomBytes(32).toString("base64url"),challenge=createHash("sha256").update(verifier).digest("base64url");
+    const previous=recoveryCookie(req);if(OPAQUE.test(previous||""))recovery.delete(sha(previous));
+    res.cookie(RECOVERY_COOKIE,verifier,{...recoveryOpts,maxAge:20*60*1000});
+    const ids=read(await timed(db.from("app_administrators").select("user_id").limit(100)));
+    let member=null;
+    for(const {user_id} of ids){
+      const u=read(await db.auth.admin.getUserById(user_id))?.user;
+      if(u?.email_confirmed_at&&!u.is_anonymous&&String(u.email).toLowerCase()===email){member=u.id;}
+    }
+    if(!member)return accepted();
+    const response=await authCall("recover?redirect_to="+encodeURIComponent(RECOVERY_URL),"POST",{email,code_challenge:challenge,code_challenge_method:"s256"});
+    if(response.ok){
+      recovery.set(sha(verifier),{user:member,until:Date.now()+20*60*1000});
+    }
+    return accepted();
+  },{post:true}));
+  app.post("/central/api/senha/redefinir",route(async(req,res)=>{
+    const {code,password}=req.body||{};
+    if(!UUID.test(typeof code==="string"?code:"")||typeof password!=="string"||password.length<12||Buffer.byteLength(password,"utf8")>72)return res.sendStatus(400);
+    const verifier=recoveryCookie(req),proof=OPAQUE.test(verifier||"")?recovery.get(sha(verifier)):null;
+    if(!proof||proof.until<=Date.now())return res.sendStatus(401);
+    // Single use even if the provider fails; request a fresh email if needed.
+    recovery.delete(sha(verifier));res.clearCookie(RECOVERY_COOKIE,recoveryOpts);
+    const response=await authCall("token?grant_type=pkce","POST",{auth_code:code,code_verifier:verifier});
+    if(!response.ok)return res.sendStatus(response.status>=500?503:401);
+    const data=await response.json(), token=data?.access_token;
+    if(typeof token!=="string"||!data.user||data.user.id!==proof.user)return res.sendStatus(401);
+    try{
+      const user=read(await db.auth.getUser(token))?.user;
+      if(!user?.email_confirmed_at||user.is_anonymous||user.id!==proof.user||!(await isMember(user.id)))return res.sendStatus(401);
+      const updated=await authCall("user","PUT",{password},token);
+      if(!updated.ok)return res.sendStatus(updated.status>=500?503:422);
+      // No Central session or MFA change. Invalidate outstanding Central sessions
+      // and sign out recovery session; login and MFA must be repeated.
+      for(const [key,value] of sessions)if(value.user===user.id)sessions.delete(key);
+      remove(req,res);
+      return res.json({updated:true});
+    }finally{await authCall("logout?scope=local","POST",{},token).catch(()=>{});}
+  },{post:true}));
 
   app.post("/central/api/entrar",route(async(req,res)=>{
     const {email,password}=req.body||{};

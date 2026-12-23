@@ -3,6 +3,8 @@ const $=id=>document.getElementById(id);
 const api="/central/api/";
 let tab="motoristas",page=0,more=false,busy=false,currentDriver=null,serial=0;
 let dashboardSession=null;
+const recoveryParams=new URLSearchParams(location.search);let recoveryCode=recoveryParams.get("code");const recoveryError=recoveryParams.has("error")||recoveryParams.has("error_code");
+if(location.search||location.hash)history.replaceState(null,"","/central/");
 const stateLabels={
   pending:"Pendente",under_review:"Em revisão",approved:"Aprovado documentalmente",rejected:"Rejeitado",
   awaiting_whatsapp:"Aguardando WhatsApp",awaiting_email:"Aguardando e-mail",awaiting_admin:"Aguardando convite da Central",authorized:"Convite autorizado",invite_issued:"Convite emitido",
@@ -24,11 +26,11 @@ async function request(url,{body,method=body?"POST":"GET"}={}){
   if(!r.ok)throw Object.assign(Error("central"),{status:r.status});
   return r.json();
 }
-function clearSensitive(){ $("totp-secret").textContent="";$("secret-box").hidden=true;$("enrollment-code").value="";$("totp").value="";$("password").value="";$("factor").replaceChildren(); }
+function clearSensitive(){ $("totp-secret").textContent="";$("secret-box").hidden=true;$("enrollment-code").value="";$("totp").value="";$("password").value="";$("reset-central-password").value="";$("reset-central-confirm").value="";$("factor").replaceChildren(); }
 function showLogin(){
   serial++;
   clearSensitive();dashboardSession=null;currentDriver=null;
-  $("login").hidden=false;$("mfa").hidden=true;$("dashboard").hidden=true;$("logout").hidden=true;
+  $("login").hidden=false;$("recover-central").hidden=true;$("reset-central").hidden=true;$("mfa").hidden=true;$("dashboard").hidden=true;$("logout").hidden=true;
   $("results").replaceChildren();$("detail").hidden=true;$("driver-heading").textContent="Revisão documental";$("driver-info").textContent="";$("documents").replaceChildren();$("vehicles").replaceChildren();$("driver-decision").replaceChildren();
 }
 function showFactors(data){
@@ -53,6 +55,23 @@ $("login-form").addEventListener("submit",async ev=>{
   const email=$("email").value.trim(),password=$("password").value; $("password").value="";
   try{const data=await request("entrar",{body:{email,password}});say("");showFactors(data);}
   catch(e){say(statusText(e));}finally{button.disabled=false;}
+});
+$("forgot-central").addEventListener("click",()=>{
+  showLogin();$("login").hidden=true;$("recover-central").hidden=false;$("recover-central-email").value=$("email").value;say("");
+});
+$("recover-central-back").addEventListener("click",()=>{showLogin();say("");});
+$("reset-central-back").addEventListener("click",()=>{recoveryCode=null;showLogin();say("");});
+$("recover-central-form").addEventListener("submit",async e=>{
+  e.preventDefault();const button=e.currentTarget.querySelector("button");button.disabled=true;
+  try{await request("senha/recuperar",{body:{email:$("recover-central-email").value.trim()}});say("Se o e-mail estiver habilitado, o link chegará. Confira o spam e abra no mesmo navegador.",true);}
+  catch(err){say(statusText(err));}finally{button.disabled=false;}
+});
+$("reset-central-form").addEventListener("submit",async e=>{
+  e.preventDefault();const button=e.currentTarget.querySelector("button"),password=$("reset-central-password").value,confirm=$("reset-central-confirm").value;
+  if(password!==confirm||password.length<12||new TextEncoder().encode(password).length>72){say("As senhas devem coincidir e ter de 12 a 72 bytes.");return;}
+  button.disabled=true;$("reset-central-password").value="";$("reset-central-confirm").value="";
+  try{await request("senha/redefinir",{body:{code:recoveryCode,password}});recoveryCode=null;showLogin();say("Senha redefinida. Entre novamente e confirme seu autenticador.",true);}
+  catch(err){say(err.status===422?"O provedor não autorizou a troca de senha. Solicite novo link ou contate o responsável pela conta.":"Não foi possível redefinir. Solicite novo link neste navegador.");}finally{button.disabled=false;}
 });
 $("enroll-form").addEventListener("submit",async ev=>{
   ev.preventDefault();const button=ev.currentTarget.querySelector("button");button.disabled=true;
@@ -223,6 +242,8 @@ async function openDriver(id){
   }catch(e){if(currentDriver!==id)return;if(e.status===401||e.status===403)showLogin();say(statusText(e));}
 }
 (async()=>{
+  if(recoveryCode&&/^[0-9a-f-]{36}$/i.test(recoveryCode)){showLogin();$("login").hidden=true;$("reset-central").hidden=false;return;}
+  if(recoveryError){showLogin();say("O link de recuperação expirou ou é inválido. Solicite outro neste navegador.");return;}
   try{await authenticated(await request("sessao"));}
   catch(e){showLogin();if(e.status!==401&&e.status!==403)say(statusText(e));}
 })();
