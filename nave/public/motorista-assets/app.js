@@ -66,7 +66,7 @@ const price = (n) => n == null ? "Valor indisponível" : money.format(Number(n)/
 function logout() {
   stopTripGps();
   token = ""; model = null; online = false;
-  $("documents").hidden = true; $("docs-list").replaceChildren(); $("docs-state").textContent="";
+  $("documents").hidden = true; $("docs-list").replaceChildren(); $("docs-extra-list").replaceChildren(); $("docs-state").textContent=""; $("docs-basic-progress").textContent=""; $("docs-extra-progress").textContent=""; $("docs-basic-received").hidden=true; $("docs-before-rides").open=false;
   $("panel").hidden = true; $("login").hidden = pinMode;
   $("pin-login").hidden = !pinMode;
   ["driver","pickup","destination","fare","ride-status","empty"].forEach(id => $(id).textContent = "");
@@ -280,6 +280,7 @@ $("reset").addEventListener("submit",async e => {
   document.addEventListener("visibilitychange", () => {if(document.hidden) maskAll();});
 }
 
+const basicDocumentKinds = new Set(["cnh_ear","vehicle_registration","background_state","residence_proof"]);
 const documentTypes = [
   [
     "driver_photo",
@@ -328,13 +329,20 @@ async function loadDocuments() {
     if(before!==token || $("documents").hidden) return;
     $("docs-state").textContent=page.status==="approved" ?
       "Revisão documental concluída. A operação depende da liberação da central. Saia e entre novamente para conferir o painel." :
-      "Cadastro em análise pela central. Confira os documentos abaixo.";
-    $("docs-list").replaceChildren(...documentTypes.map(([kind,label])=>{
+      "Seu cadastro ainda não foi aprovado. Envie os documentos iniciais e complete os requisitos restantes antes da primeira corrida.";
+    const docs=page.documents||{};
+    const received=([kind])=>["pending","approved"].includes(docs[kind]);
+    const basics=documentTypes.filter(([kind])=>basicDocumentKinds.has(kind)), extra=documentTypes.filter(([kind])=>!basicDocumentKinds.has(kind));
+    const basicCount=basics.filter(received).length, extraCount=extra.filter(received).length;
+    $("docs-basic-progress").textContent=basicCount+" de "+basics.length+" documentos básicos recebidos.";
+    $("docs-extra-progress").textContent="("+extraCount+"/"+extra.length+" recebidos)";
+    $("docs-basic-received").hidden=basicCount!==basics.length||page.status==="approved";
+    const renderDocument=([kind,label])=>{
       const row=document.createElement("section"); row.className="document-row";
       const title=document.createElement("h3");title.textContent=label;
-      const status=document.createElement("p");status.textContent=documentStatus[page.documents[kind]] || "Nenhum arquivo recebido.";
+      const status=document.createElement("p");status.textContent=documentStatus[docs[kind]] || "Nenhum arquivo recebido.";
       row.append(title,status);
-      if(page.canSubmit && !["pending","approved"].includes(page.documents[kind])){
+      if(page.canSubmit && !["pending","approved"].includes(docs[kind])){
         const form=document.createElement("form"), file=document.createElement("input"), btn=document.createElement("button");
         file.type="file";file.required=true;file.accept=kind==="driver_photo"?"image/jpeg,image/png":"image/jpeg,image/png,application/pdf";file.setAttribute("aria-label",label);
         btn.type="submit";btn.textContent="Enviar documento";
@@ -365,10 +373,14 @@ async function loadDocuments() {
         form.append(file,btn);row.append(form);
       }
       return row;
-    }));
+    };
+    $("docs-list").replaceChildren(...basics.map(renderDocument));
+    $("docs-extra-list").replaceChildren(...extra.map(renderDocument));
   }catch(error){if(before===token)failure(error);}
 }
 $("docs-logout").addEventListener("click",()=>{logout();message("Você saiu do painel.");});
+$("docs-later").addEventListener("click",()=>{logout();message("Seus documentos enviados permanecem salvos. Entre com seu PIN para continuar depois.");});
+$("docs-continue").addEventListener("click",()=>{$("docs-before-rides").open=true;$("docs-before-rides").querySelector("summary").focus();$("docs-before-rides").scrollIntoView({behavior:"smooth",block:"start"});});
 $("docs-refresh").addEventListener("click",()=>{message("");return loadDocuments();});
 
 let pinMode=false, invitation="";
