@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>Central NAVE | Administração</title>
+<link rel="stylesheet" href="/central/assets/style.css">
+<script defer src="/central/assets/app.js"></script>
+</head>
+<body>
+<header class="top"><div class="mark">NAVE<span> / CENTRAL</span></div><span class="eyebrow">MOBILIDADE · ADMINISTRAÇÃO</span><button id="logout" hidden type="button" class="quiet">Sair</button></header>
+<main>
+<section class="auth card" id="login">
+  <p class="eyebrow">ACESSO RESTRITO</p><h1>Comando da operação</h1><p class="muted">Entre com sua conta administrativa. É obrigatório confirmar por aplicativo autenticador. O PIN do motorista não concede acesso à Central.</p>
+  <form id="login-form"><label>E-mail administrativo<input id="email" autocomplete="username" required type="email"></label>
+    <label>Senha<input id="password" autocomplete="current-password" required type="password"></label>
+    <button class="primary" type="submit">Entrar com segurança</button>
+  </form>
+</section>
+<section class="auth card" id="mfa" hidden>
+  <p class="eyebrow">SEGUNDO FATOR</p><h1>Confirme sua identidade</h1>
+  <div id="enroll" hidden><p class="muted">Primeiro acesso: use o código de ativação autorizado pelo responsável técnico. Em seguida, cadastre a chave TOTP no seu aplicativo autenticador.</p>
+    <form id="enroll-form"><label>Código de ativação da Central<input id="enrollment-code" type="password" autocomplete="off" required></label><button class="primary" type="submit">Configurar autenticador</button></form>
+    <div id="secret-box" hidden><p>Cadastre esta chave em seu aplicativo autenticador (TOTP, intervalo de 30 segundos) e informe o código de seis dígitos.</p><code id="totp-secret"></code><p class="muted">Não compartilhe nem guarde a chave em mensagens.</p></div>
+  </div>
+  <form id="verify-form" hidden><label id="factor-label">Autenticador<select id="factor"></select></label><label>Código de seis dígitos<input id="totp" required inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code"></label>
+    <button class="primary" type="submit">Confirmar e acessar</button>
+  </form>
+  <button id="cancel" type="button" class="quiet">Cancelar acesso</button>
+</section>
+<p id="notice" role="status" aria-live="polite"></p>
+
+<section id="dashboard" hidden>
+  <div class="hero"><div><p class="eyebrow">CENTRAL DE MOBILIDADE</p><h1>Visão operacional</h1><p>Revisão de documentos, corridas, recebimentos e auditoria.</p></div><div class="signals"><span id="dispatch-state" class="pill"></span><span id="credential-state" class="pill"></span></div></div>
+  <p class="guard">A aprovação documental não é autorização para operar. A plataforma depende de credenciamento, documentos vigentes e liberação do serviço. Não aprovar o próprio cadastro.</p>
+  <nav aria-label="Áreas da Central" id="tabs"><button type="button" data-tab="motoristas" class="active">Motoristas</button><button type="button" data-tab="corridas">Corridas, pagamento e repasse</button><button type="button" data-tab="auditoria">Auditoria</button></nav>
+  <section class="card"><div class="row"><h2 id="tab-title">Motoristas</h2><button class="quiet" type="button" id="refresh">Atualizar</button></div>
+    <p class="muted" id="tab-description"></p><div id="results"></div>
+    <div class="pagination"><button id="prev" class="quiet" type="button">Anterior</button><span id="page">Página 1</span><button id="next" type="button" class="quiet">Próxima</button></div>
+  </section>
+  <section class="card" id="detail" hidden><div class="row"><h2 id="driver-heading">Revisão documental</h2><button class="quiet" id="close-detail" type="button">Fechar</button></div><p id="driver-info" class="muted"></p><div id="documents"></div><div id="vehicles"></div><div id="driver-decision"></div></section>
+</section>
+</main><footer>Central NAVE · Informações privadas e operações auditadas</footer>
+</body></html>

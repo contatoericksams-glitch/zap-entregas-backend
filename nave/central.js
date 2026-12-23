@@ -1,0 +1,290 @@
+"use strict";
+const path=require("node:path");
+const {createHash,randomBytes,timingSafeEqual}=require("node:crypto");
+const {createClient}=require("@supabase/supabase-js");
+const ORIGIN="https://nave-whatsapp-backend.onrender.com";
+const COOKIE="__Host-nave-central";
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const OPAQUE=/^[A-Za-z0-9_-]{43}$/;
+const TYPES={
+  driver_photo:"Foto de perfil do motorista (para identificação em corrida aceita)",
+  cnh_ear:"CNH definitiva B ou superior com EAR",
+  vehicle_registration:"CRLV vigente do veículo",
+  background_state:"Certidão de antecedentes estadual",
+  background_federal:"Certidão de antecedentes federal",
+  inss_contribution:"Comprovação de inscrição regular como contribuinte individual do INSS",
+  residence_proof:"Comprovante de residência emitido há até três meses",
+  passenger_accident_insurance:"Seguro APP vigente e vinculado ao veículo",
+  municipal_driver_registration:"Comprovante de licenciamento/registro municipal aplicável",
+};
+const LEGACY={background_certificate:"Certidão antiga (não substitui as duas certidões obrigatórias)",other:"Outro documento"};
+const timed=q=>q.abortSignal(AbortSignal.timeout(8000));
+const read=r=>{if(r.error)throw r.error;return r.data;};
+const sha=s=>createHash("sha256").update(s,"utf8").digest("hex");
+const cappedFetch=(url,init={})=>fetch(url,{...init,signal:init.signal?AbortSignal.any([init.signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000)});
+const pageSize=30;
+
+function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
+  const sessions=new Map(), attempts=new Map();
+  const ready=()=>{
+    try {
+      const endpoint=new URL(env.SUPABASE_URL);
+      return !!(db&&env.NAVE_CENTRAL_ENABLED==="true"&&endpoint.protocol==="https:"&&endpoint.host===env.NAVE_SUPABASE_AUTH_HOST&&(env.SUPABASE_PUBLISHABLE_KEY||env.SUPABASE_ANON_KEY));
+    } catch {return false;}
+  };
+  const security=res=>res.set({
+    "Cache-Control":"no-store, private",
+    "Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'",
+    "Referrer-Policy":"no-referrer",
+    "X-Frame-Options":"DENY",
+    "X-Content-Type-Options":"nosniff",
+    "Cross-Origin-Resource-Policy":"same-origin",
+  });
+  const cookie=req=>(req.get("cookie")||"").split(/;\s*/).find(s=>s.startsWith(COOKIE+"="))?.slice(COOKIE.length+1);
+  const opts={secure:true,httpOnly:true,sameSite:"strict",path:"/"};
+  function purge(){
+    const now=Date.now();
+    for(const [key,s] of sessions)if(s.expires<=now)sessions.delete(key);
+    for(const [key,a] of attempts)if(a.until<=now)attempts.delete(key);
+  }
+  function session(req){
+    const key=cookie(req);return OPAQUE.test(key||"")?sessions.get(sha(key)):null;
+  }
+  function remove(req,res){
+    const key=cookie(req);if(OPAQUE.test(key||""))sessions.delete(sha(key));
+    res.clearCookie(COOKIE,opts);
+  }
+  function issue(req,res,s,active){
+    remove(req,res);
+    const value=randomBytes(32).toString("base64url"), ttl=active?30*60*1000:5*60*1000;
+    s.active=active;s.expires=Date.now()+ttl;sessions.set(sha(value),s);
+    res.cookie(COOKIE,value,{...opts,maxAge:ttl});
+  }
+  async function isMember(id){
+    return UUID.test(id||"")&&Boolean(read(await timed(db.from("app_administrators").select("user_id").eq("user_id",id).maybeSingle())));
+  }
+  async function check(req,res,finished){
+    const s=session(req);
+    if(!s||s.expires<=Date.now()||(finished&&!s.active)){res.sendStatus(401);return null;}
+    const auth=await s.client.auth.getUser();
+    if(auth.error?.status>=500||auth.error?.status===429)throw Error("auth unavailable");
+    if(auth.error||!auth.data?.user||auth.data.user.id!==s.user||auth.data.user.is_anonymous||!auth.data.user.email_confirmed_at||!(await isMember(s.user))){
+      remove(req,res);res.sendStatus(401);return null;
+    }
+    if(finished){
+      const levels=read(await s.client.auth.mfa.getAuthenticatorAssuranceLevel());
+      if(levels?.currentLevel!=="aal2"||read(await timed(s.client.rpc("nave_is_admin")))!==true){
+        remove(req,res);res.sendStatus(403);return null;
+      }
+    }
+    return s;
+  }
+  function limitLogin(email){
+    purge();
+    const k=sha(email.toLowerCase()), glob="global";
+    for(const [key,max] of [[k,5],[glob,30]]){
+      const a=attempts.get(key);if(a&&a.count>=max)return false;
+    }
+    if(attempts.size>300)return false;
+    for(const key of [k,glob]){
+      const a=attempts.get(key)||{count:0,until:Date.now()+10*60*1000};a.count++;attempts.set(key,a);
+    }
+    return true;
+  }
+  function route(fn,{post=false}={}){
+    return async(req,res)=>{
+      security(res);
+      if(!ready())return res.sendStatus(404);
+      if(post&&(req.get("origin")!==ORIGIN||!req.is("application/json")))return res.sendStatus(403);
+      purge();
+      try{return await fn(req,res);}catch{
+        console.warn("NAVE central operation unavailable");
+        return res.sendStatus(503);
+      }
+    };
+  }
+  const protect=(fn,post=false)=>route(async(req,res)=>{
+    const s=await check(req,res,true);if(!s)return;
+    return fn(req,res,s);
+  },{post});
+  for(const [url,file,type] of [["/central","central.html","html"],["/central/assets/app.js","central-app.js","js"],["/central/assets/style.css","central.css","css"]]){
+    app.get(url,(req,res)=>{
+      security(res);if(!ready())return res.sendStatus(404);
+      if(url==="/central"&&req.path==="/central")return res.redirect(308,"/central/");
+      return res.type(type).sendFile(path.join(__dirname,file));
+    });
+  }
+
+  app.post("/central/api/entrar",route(async(req,res)=>{
+    const {email,password}=req.body||{};
+    if(typeof email!=="string"||email.trim().length>254||!email.includes("@")||typeof password!=="string"||!password.length||password.length>1024)return res.sendStatus(400);
+    if(sessions.size>=100||!limitLogin(email.trim()))return res.sendStatus(429);
+    const client=clientFactory(env.SUPABASE_URL,env.SUPABASE_PUBLISHABLE_KEY||env.SUPABASE_ANON_KEY,{
+      auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
+      global:{fetch:cappedFetch},
+    });
+    const auth=await client.auth.signInWithPassword({email:email.trim(),password});
+    if(auth.error?.status>=500||auth.error?.status===429)return res.sendStatus(auth.error.status===429?429:503);
+    const user=auth.data?.user;
+    if(auth.error||!auth.data?.session?.access_token||!user?.email_confirmed_at||user.is_anonymous||!(await isMember(user.id)))return res.sendStatus(401);
+    const available=read(await client.auth.mfa.listFactors())?.totp||[];
+    const factors=available.filter(f=>f.status==="verified"&&UUID.test(f.id)).map(f=>({id:f.id,label:String(f.friendly_name||"Autenticador").slice(0,80)}));
+    const s={client,user:user.id,factors,enrollId:null,tries:0,busy:false};
+    issue(req,res,s,false);
+    return res.json({factors,enrollmentRequired:factors.length===0});
+  },{post:true}));
+
+  app.post("/central/api/mfa/configurar",route(async(req,res)=>{
+    const s=await check(req,res,false);if(!s)return;
+    if(s.active||s.factors.length||s.enrollId||s.busy)return res.sendStatus(409);
+    const secret=env.NAVE_CENTRAL_ENROLL_SECRET||"", input=req.body?.enrollmentCode;
+    // Only the operator with access to this separate high-entropy, Render-held secret may enroll MFA.
+    if(!OPAQUE.test(secret)||!OPAQUE.test(typeof input==="string"?input:""))return res.sendStatus(403);
+    if(++s.tries>5){remove(req,res);return res.sendStatus(429);}
+    if(!timingSafeEqual(Buffer.from(sha(input),"hex"),Buffer.from(sha(secret),"hex")))return res.sendStatus(403);
+    s.busy=true;
+    try{
+      const existing=read(await s.client.auth.mfa.listFactors())?.totp||[];
+      if(existing.some(f=>f.status==="verified"))return res.sendStatus(409);
+      const factor=read(await s.client.auth.mfa.enroll({factorType:"totp",friendlyName:"Central NAVE "+Date.now()}));
+      if(!UUID.test(factor?.id||"")||typeof factor?.totp?.secret!=="string"||!/^[A-Z2-7]{16,128}$/i.test(factor.totp.secret))return res.sendStatus(503);
+      s.enrollId=factor.id;
+      return res.json({factorId:factor.id,secret:factor.totp.secret});
+    }finally{s.busy=false;}
+  },{post:true}));
+
+  app.post("/central/api/mfa/verificar",route(async(req,res)=>{
+    const s=await check(req,res,false);if(!s)return;
+    if(s.active||s.busy)return res.sendStatus(409);
+    const {factorId,code}=req.body||{};
+    if(typeof code!=="string"||!/^\d{6}$/.test(code)||!UUID.test(factorId||"")||
+      !(factorId===s.enrollId||s.factors.some(f=>f.id===factorId)))return res.sendStatus(400);
+    if(++s.tries>6){remove(req,res);return res.sendStatus(429);}
+    s.busy=true;
+    try{
+      const verified=await s.client.auth.mfa.challengeAndVerify({factorId,code});
+      if(verified.error)return res.sendStatus(verified.error.status>=500?503:401);
+      const a=read(await s.client.auth.getUser())?.user;
+      const levels=read(await s.client.auth.mfa.getAuthenticatorAssuranceLevel());
+      if(a?.id!==s.user||levels?.currentLevel!=="aal2"||!(await isMember(s.user))||
+        read(await timed(s.client.rpc("nave_is_admin")))!==true){remove(req,res);return res.sendStatus(403);}
+      delete s.enrollId;delete s.factors;
+      issue(req,res,s,true);
+      return res.json({authenticated:true});
+    }finally{s.busy=false;}
+  },{post:true}));
+
+  app.post("/central/api/sair",route(async(req,res)=>{
+    const s=session(req);remove(req,res);
+    // Revoke only this Central Auth session. Driver's own PIN session is independent.
+    if(s)try{await s.client.auth.signOut({scope:"local"});}catch{}
+    return res.json({signedOut:true});
+  },{post:true}));
+
+  app.get("/central/api/sessao",protect(async(_req,res,s)=>{
+    return res.json({authenticated:true,dispatchEnabled:env.NAVE_COMMERCIAL_DISPATCH==="true",
+      platformCredentialVerified:env.NAVE_PLATFORM_CREDENTIAL_VERIFIED==="true",required:TYPES});
+  }));
+
+  function getPage(req){
+    const val=req.query.page??"0";
+    return typeof val==="string"&&/^\d{1,4}$/.test(val)?Number(val):null;
+  }
+  const paged=(q,p)=>timed(q.range(p*pageSize,p*pageSize+pageSize));
+  function respond(res,list,p){return res.json({rows:list.slice(0,pageSize),hasMore:list.length>pageSize,page:p});}
+  app.get("/central/api/motoristas",protect(async(req,res,s)=>{
+    const page=getPage(req);if(page===null)return res.sendStatus(400);
+    const list=read(await paged(db.from("driver_profiles").select("user_id,driver_code,status,ear_verified,background_check_verified,submitted_at").order("submitted_at",{ascending:false}).order("user_id"),page));
+    const ids=list.map(x=>x.user_id);
+    const names=ids.length?read(await timed(db.from("user_profiles").select("user_id,display_name").in("user_id",ids))):[];
+    const namesById=new Map(names.map(n=>[n.user_id,n.display_name]));
+    return respond(res,list.map(x=>({...x,display_name:namesById.get(x.user_id)||"Cadastro",own:x.user_id===s.user})),page);
+  }));
+
+  app.get("/central/api/motoristas/:id",protect(async(req,res,s)=>{
+    const id=req.params.id;if(!UUID.test(id))return res.sendStatus(400);
+    const [p,n,vehicles,documents]=await Promise.all([
+      timed(db.from("driver_profiles").select("user_id,driver_code,status,ear_verified,background_check_verified,submitted_at,reviewed_at").eq("user_id",id).maybeSingle()),
+      timed(db.from("user_profiles").select("display_name").eq("user_id",id).maybeSingle()),
+      timed(db.from("vehicles").select("id,make,model,model_year,plate,powertrain,status").eq("driver_id",id).order("created_at",{ascending:false}).limit(100)),
+      timed(db.from("driver_documents").select("id,document_type,review_status,uploaded_at,reviewed_at").eq("driver_id",id).order("uploaded_at",{ascending:false}).order("id",{ascending:false}).limit(500)),
+    ]);
+    const row=read(p);if(!row)return res.sendStatus(404);
+    const latest=new Map();for(const doc of read(documents))if(!latest.has(doc.document_type))latest.set(doc.document_type,doc);
+    const required=Object.entries(TYPES).map(([key,label])=>({type:key,label,document:latest.get(key)||null}));
+    const legacy=[...latest.entries()].filter(([key])=>!Object.hasOwn(TYPES,key)).map(([key,doc])=>({type:key,label:LEGACY[key]||"Documento anterior",document:doc}));
+    return res.json({profile:{...row,display_name:read(n)?.display_name||"Cadastro",own:id===s.user},
+      vehicles:read(vehicles),required,legacy,documentComplete:required.every(x=>x.document?.review_status==="approved")});
+  }));
+
+  app.get("/central/api/documentos/:id/arquivo",protect(async(req,res,s)=>{
+    const id=req.params.id;if(!UUID.test(id))return res.sendStatus(400);
+    const row=read(await timed(db.from("driver_documents").select("id,driver_id,document_type,private_storage_path").eq("id",id).maybeSingle()));
+    if(!row)return res.sendStatus(404);
+    // Never return storage paths, signed URLs or active content in the page. Only an authenticated download.
+    const [owner,kind,file,...rest]=String(row.private_storage_path).split("/");
+    if(rest.length||owner!==row.driver_id||!UUID.test(owner)||kind!==row.document_type||!UUID.test(file?.split(".")[0]||""))return res.sendStatus(403);
+    const ext=file.split(".")[1], mime={pdf:"application/pdf",png:"image/png",jpg:"image/jpeg"}[ext];
+    if(!mime||file.split(".").length!==2)return res.sendStatus(415);
+    const blob=read(await s.client.storage.from("nave-driver-documents").download(row.private_storage_path));
+    if(!blob||blob.size>5*1024*1024)return res.sendStatus(413);
+    const bytes=Buffer.from(await blob.arrayBuffer());
+    const good=ext==="pdf"?bytes.subarray(0,5).equals(Buffer.from("%PDF-")):
+      ext==="png"?bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):
+      bytes.subarray(0,3).equals(Buffer.from([255,216,255]));
+    if(!good||bytes.length>5*1024*1024)return res.sendStatus(415);
+    return res.type("application/octet-stream").set("Content-Disposition",'attachment; filename="NAVE-documento-'+id+'.'+ext+'"').send(bytes);
+  }));
+
+  const decisions={
+    documento:{table:"driver_documents",idColumn:"id",owner:"driver_id",state:"review_status",rpc:"nave_admin_review_document",param:"p_document_id"},
+    veiculo:{table:"vehicles",idColumn:"id",owner:"driver_id",state:"status",rpc:"nave_admin_review_vehicle",param:"p_vehicle_id"},
+    motorista:{table:"driver_profiles",idColumn:"user_id",owner:"user_id",state:"status",rpc:"nave_admin_decide_driver",param:"p_driver_id"},
+  };
+  app.post("/central/api/revisao/:kind/:id",protect(async(req,res,s)=>{
+    const kind=req.params.kind,id=req.params.id,state=req.body?.status;
+    const item=Object.hasOwn(decisions,kind)?decisions[kind]:null;
+    if(!item||!UUID.test(id)||!["approved","rejected"].includes(state)||req.body?.reviewed!==true)return res.sendStatus(400);
+    const row=read(await timed(db.from(item.table).select([item.owner,item.state].filter((x,i,a)=>a.indexOf(x)===i).join(",")).eq(item.idColumn,id).maybeSingle()));
+    if(!row)return res.sendStatus(404);
+    if(row[item.owner]===s.user)return res.sendStatus(403);
+    if(!["pending","under_review","rejected"].includes(row[item.state])||(kind!=="motorista"&&row[item.state]!=="pending"))return res.sendStatus(409);
+    // Business constraints and review audit are enforced atomically by the existing user-authorized RPCs.
+    const result=await timed(s.client.rpc(item.rpc,{[item.param]:id,p_status:state}));
+    if(result.error){
+      if(["P0001","23514","42501","40001"].includes(result.error.code))return res.status(409).json({error:"Revisão não registrada. Confira documentos, veículo, requisitos e a situação atual."});
+      throw result.error;
+    }
+    return res.json({reviewed:true});
+  },true));
+
+  app.get("/central/api/corridas",protect(async(req,res)=>{
+    const page=getPage(req);if(page===null)return res.sendStatus(400);
+    const rows=read(await paged(db.from("nave_wa_ride_requests").select("id,status,created_at,updated_at,accepted_at,accepted_driver_id,accepted_vehicle_id,fare_quote_cents,route_distance_m,requested_payment_method").eq("quote_is_test_only",false).order("created_at",{ascending:false}).order("id"),page));
+    const ids=rows.map(x=>x.id);
+    if(!ids.length)return respond(res,rows,page);
+    const [orders,paid,receipts]=await Promise.all([
+      timed(db.from("nave_mp_orders").select("ride_id,status,amount_cents,payment_choice,payment_reference,provider_status_at").in("ride_id",ids)),
+      timed(db.from("nave_wa_payment_reconciliations").select("ride_id,provider,amount_cents,payment_method,pix_reference,paid_at").in("ride_id",ids)),
+      timed(db.from("nave_ride_receipts").select("ride_id,delivery_state,issued_at").in("ride_id",ids)),
+    ]);
+    const orderMap=new Map(read(orders).map(x=>[x.ride_id,x])),paidMap=new Map(read(paid).map(x=>[x.ride_id,x])),receiptMap=new Map(read(receipts).map(x=>[x.ride_id,x]));
+    const result=rows.map(r=>{
+      const o=orderMap.get(r.id),p=paidMap.get(r.id),rec=receiptMap.get(r.id);
+      const confirmed=!!(o?.status==="paid"&&p?.provider==="mercado_pago"&&p.payment_method===o.payment_choice&&p.payment_method===r.requested_payment_method&&
+        p.pix_reference&&p.pix_reference===o.payment_reference&&Number(p.amount_cents)===Number(o.amount_cents)&&Number(p.amount_cents)===Number(r.fare_quote_cents));
+      const payment=o?{status:o.status,choice:o.payment_choice,amount_cents:o.amount_cents,confirmed,confirmed_at:confirmed?p.paid_at:null}:null;
+      return {...r,payment,receipt_state:rec?.delivery_state||null,receipt_issued_at:rec?.issued_at||null,
+        payout_status:r.status==="completed"&&confirmed?"awaiting_financial_reconciliation":"not_eligible"};
+    });
+    return respond(res,result,page);
+  }));
+
+  app.get("/central/api/auditoria",protect(async(req,res)=>{
+    const page=getPage(req);if(page===null)return res.sendStatus(400);
+    const rows=read(await paged(db.from("nave_review_audit").select("id,actor_id,driver_id,record_kind,record_id,old_status,new_status,occurred_at").order("occurred_at",{ascending:false}).order("id",{ascending:false}),page));
+    return respond(res,rows,page);
+  }));
+}
+
+module.exports={mountCentral,TYPES};
