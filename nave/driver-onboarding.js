@@ -9,12 +9,12 @@ const WA=/^55[1-9][0-9]{9,10}$/;
 const CODE=/^CADASTRO MOTORISTA ([A-Za-z0-9_-]{22})$/i;
 const sha=x=>createHash("sha256").update(x,"utf8").digest("hex");
 const derive=(secret,label)=>createHmac("sha256",secret).update(label).digest("base64url");
-const challengeCode=token=>derive(token,"nave-onboarding-whatsapp-v1").slice(0,22);
+const challengeCode=(token,nonce)=>derive(token,nonce?"nave-onboarding-email-first-wa-v1:"+nonce:"nave-onboarding-whatsapp-v1").slice(0,22);
 const inviteToken=token=>derive(token,"nave-onboarding-device-v1");
 const timed=q=>q.abortSignal(AbortSignal.timeout(8000));
 const read=r=>{if(r.error)throw r.error;return r.data;};
 const fetchLimited=(url,init={})=>fetch(url,{...init,signal:init.signal?AbortSignal.any([init.signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000)});
-const fields="id,status,full_name,email,created_at,challenge_expires_at,expires_at,whatsapp_verified_at,email_verified_at,invite_hash,driver_id,otp_requested_at";
+const fields="id,status,full_name,email,created_at,challenge_expires_at,expires_at,whatsapp_verified_at,email_verified_at,invite_hash,driver_id,otp_requested_at,auth_user_id,email_first,declared_phone_e164,phone_challenge_nonce";
 function mountDriverOnboarding(app,db,env=process.env,{clientFactory=createClient,graphFetcher=fetch}={}){
   const configured=()=>Boolean(db&&env.NAVE_DRIVER_ONBOARDING==="true"&&env.NAVE_DRIVER_PIN==="true"&&env.NAVE_COMMERCIAL_DRIVER_ACCEPTANCE==="true"&&/^[a-f0-9]{64}$/i.test(env.NAVE_PIN_PEPPER||"")&&WA.test(env.NAVE_DRIVER_ONBOARDING_WA_ID||""));
   let verificationState=env.NAVE_DRIVER_ONBOARDING==="true"?"configuration_required":"disabled",verifying=false;
@@ -37,8 +37,10 @@ function mountDriverOnboarding(app,db,env=process.env,{clientFactory=createClien
     }catch{verificationState="provider_unavailable";console.warn("NAVE onboarding: WhatsApp provider unavailable");return false;}
     finally{verifying=false;}
   }
+  const emailFirstEnabled=()=>env.NAVE_DRIVER_ONBOARDING_EMAIL_FIRST==="true";
+  const accessible=()=>active()||(configured()&&emailFirstEnabled());
   const otpReady=()=>{
-    if(!active()||env.NAVE_DRIVER_ONBOARDING_EMAIL_OTP!=="true")return false;
+    if(!accessible()||env.NAVE_DRIVER_ONBOARDING_EMAIL_OTP!=="true")return false;
     try{const u=new URL(env.SUPABASE_URL);return u.protocol==="https:"&&u.host===env.NAVE_SUPABASE_AUTH_HOST&&Boolean(env.SUPABASE_PUBLISHABLE_KEY||env.SUPABASE_ANON_KEY);}catch{return false;}
   };
   const options={httpOnly:true,secure:true,sameSite:"strict",path:"/"};
@@ -47,12 +49,15 @@ function mountDriverOnboarding(app,db,env=process.env,{clientFactory=createClien
   const lookup=async token=>token?read(await timed(db.from("nave_driver_onboarding").select(fields).eq("browser_hash",sha(token)).maybeSingle())):null;
   const live=row=>row&&Date.parse(row.expires_at)>Date.now();
   async function status(row,token){
-    if(!row)return {status:"new",emailAvailable:otpReady()};
+    if(!row)return {status:"new",emailAvailable:otpReady(),emailFirst:emailFirstEnabled()};
     if(!live(row))return {status:"expired",emailAvailable:otpReady()};
     const view={status:row.status,emailAvailable:otpReady(),whatsappVerified:Boolean(row.whatsapp_verified_at),emailVerified:Boolean(row.email_verified_at)};
+    if(row.email_first&&row.status==="awaiting_whatsapp"&&!row.email_verified_at)return {...view,status:"awaiting_email_first"};
+    if(row.email_first&&row.status==="awaiting_email"&&row.email_verified_at&&row.whatsapp_verified_at)return {...view,status:"contact_verified"};
     if(row.status==="awaiting_whatsapp"){
-      if(Date.parse(row.challenge_expires_at)<=Date.now())return {...view,status:"challenge_expired"};
-      const message="CADASTRO MOTORISTA "+challengeCode(token);
+      if(!active())return {...view,status:"whatsapp_unavailable"};
+      if(Date.parse(row.challenge_expires_at)<=Date.now())return {...view,status:row.email_first?"whatsapp_renew":"challenge_expired"};
+      const message="CADASTRO MOTORISTA "+challengeCode(token,row.email_first?row.phone_challenge_nonce:null);
       view.whatsappUrl="https://wa.me/"+env.NAVE_DRIVER_ONBOARDING_WA_ID+"?text="+encodeURIComponent(message);
     }
     if(row.status==="invite_issued"&&row.invite_hash){
@@ -62,7 +67,7 @@ function mountDriverOnboarding(app,db,env=process.env,{clientFactory=createClien
     return view;
   }
   const route=(fn,post=false)=>async(req,res)=>{
-    security(res);if(!active())return res.sendStatus(404);
+    security(res);if(!accessible())return res.sendStatus(404);
     if(post&&(req.get("origin")!==ORIGIN||!req.is("application/json")))return res.sendStatus(403);
     try{return await fn(req,res);}catch{console.warn("NAVE onboarding operation unavailable");return res.sendStatus(503);}
   };
@@ -72,12 +77,14 @@ function mountDriverOnboarding(app,db,env=process.env,{clientFactory=createClien
     const plate=typeof data?.plate==="string"?data.plate.toUpperCase().replace(/[\s-]/g,""):"";
     const year=data?.year;
     if(!name||!email||!make||!model||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!/^[A-Z0-9]{7}$/.test(plate)||!Number.isInteger(year)||year<2000||year>2100||data.electric!==true||data.consent!==true)return null;
-    return {name,email:email.toLowerCase(),make,model,plate,year};
+    let phone=typeof data.phone==="string"&&/^\+?[0-9 ()-]{11,22}$/.test(data.phone)?data.phone.replace(/\D/g,""):"";if(phone.length===11)phone="55"+phone;
+    if(emailFirstEnabled()&&!/^55[1-9][0-9]9[0-9]{8}$/.test(phone))return null;
+    return {name,email:email.toLowerCase(),make,model,plate,year,phone:"+"+phone};
   };
   const client=()=>clientFactory(env.SUPABASE_URL,env.SUPABASE_PUBLISHABLE_KEY||env.SUPABASE_ANON_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},global:{fetch:fetchLimited}});
 
   for(const [url,file,type] of [["/motorista/inscricao","driver-onboarding.html","html"],["/motorista/inscricao/assets/app.js","driver-onboarding-app.js","js"],["/motorista/inscricao/assets/style.css","driver-onboarding.css","css"]]){
-    app.get(url,(req,res)=>{security(res);if(!active())return res.sendStatus(404);if(url==="/motorista/inscricao"&&req.path===url)return res.redirect(308,url+"/");return res.type(type).sendFile(path.join(__dirname,file));});
+    app.get(url,(req,res)=>{security(res);if(!accessible())return res.sendStatus(404);if(url==="/motorista/inscricao"&&req.path===url)return res.redirect(308,url+"/");return res.type(type).sendFile(path.join(__dirname,file));});
   }
 
   app.get("/api/motorista/inscricao/status",route(async(req,res)=>{
@@ -88,10 +95,11 @@ function mountDriverOnboarding(app,db,env=process.env,{clientFactory=createClien
     const valid=validate(req.body);if(!valid)return res.sendStatus(400);
     const previous=device(req),row=await lookup(previous);
     if(row)return res.json(await status(row,previous));
+    if(emailFirstEnabled()&&!otpReady())return res.sendStatus(503);
     const token=randomBytes(32).toString("base64url");
-    const ok=read(await timed(db.rpc("nave_onboarding_start",{
+    const ok=read(await timed(db.rpc(emailFirstEnabled()?"nave_onboarding_start_email":"nave_onboarding_start",{
       p_browser:sha(token),p_challenge:sha(challengeCode(token)),p_name:valid.name,p_email:valid.email,
-      p_make:valid.make,p_model:valid.model,p_plate:valid.plate,p_year:valid.year,
+      p_make:valid.make,p_model:valid.model,p_plate:valid.plate,p_year:valid.year,...(emailFirstEnabled()?{p_phone:valid.phone}:{}),
     })));
     if(!ok)return res.sendStatus(429);
     res.cookie(COOKIE,token,{...options,maxAge:7*24*60*60*1000});
@@ -100,13 +108,13 @@ function mountDriverOnboarding(app,db,env=process.env,{clientFactory=createClien
   app.post("/api/motorista/inscricao/reiniciar",route(async(req,res)=>{
     const token=device(req),row=await lookup(token),view=await status(row,token);
     if(!["new","expired","challenge_expired","rejected"].includes(view.status))return res.sendStatus(409);
-    res.clearCookie(COOKIE,options);return res.json({status:"new",emailAvailable:otpReady()});
+    res.clearCookie(COOKIE,options);return res.json({status:"new",emailAvailable:otpReady(),emailFirst:emailFirstEnabled()});
   },true));
 
   app.post("/api/motorista/inscricao/email/enviar",route(async(req,res)=>{
     if(!otpReady())return res.sendStatus(503);
     const token=device(req),row=await lookup(token);
-    if(!live(row)||row.status!=="awaiting_email"||!row.whatsapp_verified_at)return res.sendStatus(409);
+    if(!live(row)||row.email_verified_at||!(row.email_first?row.status==="awaiting_whatsapp":row.status==="awaiting_email"&&row.whatsapp_verified_at))return res.sendStatus(409);
     if(!read(await timed(db.rpc("nave_onboarding_take_email",{p_browser:sha(token),p_action:"send"}))))return res.sendStatus(429);
     const auth=client();
     // O candidato solicitou a verificação. O provedor envia apenas o OTP
@@ -121,7 +129,7 @@ function mountDriverOnboarding(app,db,env=process.env,{clientFactory=createClien
     const code=req.body?.code;
     if(typeof code!=="string"||!/^\d{6}$/.test(code))return res.sendStatus(400);
     const token=device(req),row=await lookup(token);
-    if(!live(row)||row.status!=="awaiting_email"||!row.whatsapp_verified_at)return res.sendStatus(409);
+    if(!live(row)||row.email_verified_at||!(row.email_first?row.status==="awaiting_whatsapp":row.status==="awaiting_email"&&row.whatsapp_verified_at))return res.sendStatus(409);
     if(!read(await timed(db.rpc("nave_onboarding_take_email",{p_browser:sha(token),p_action:"verify"}))))return res.sendStatus(429);
     const auth=client();
     const verified=await auth.auth.verifyOtp({email:row.email,token:code,type:"email"});
@@ -129,9 +137,29 @@ function mountDriverOnboarding(app,db,env=process.env,{clientFactory=createClien
     try{
       const user=read(await auth.auth.getUser())?.user;
       if(!user?.id||user.is_anonymous||!user.email_confirmed_at||String(user.email).toLowerCase()!==row.email)return res.sendStatus(401);
+      if(row.email_first){
+        const nonce=randomBytes(16).toString("hex");
+        if(!read(await timed(db.rpc("nave_onboarding_record_email",{p_browser:sha(token),p_user:user.id,p_nonce:nonce,p_challenge:sha(challengeCode(token,nonce))}))))return res.status(409).json({error:"Pré-inscrição não concluída. Consulte a Central se já tinha cadastro."});
+        return res.json(await status(await lookup(token),token));
+      }
       if(!read(await timed(db.rpc("nave_onboarding_finalize",{p_browser:sha(token),p_user:user.id}))))return res.status(409).json({error:"Cadastro não concluído. A Central deve verificar registros anteriores ou veículo."});
       return res.json(await status(await lookup(token),token));
     }finally{try{await auth.auth.signOut({scope:"local"});}catch{}}
+  },true));
+
+  app.post("/api/motorista/inscricao/telefone/renovar",route(async(req,res)=>{
+    if(!active())return res.sendStatus(503);
+    const token=device(req),row=await lookup(token);
+    if(!live(row)||!row.email_first||!row.email_verified_at||row.status!=="awaiting_whatsapp")return res.sendStatus(409);
+    const nonce=randomBytes(16).toString("hex");
+    if(!read(await timed(db.rpc("nave_onboarding_renew_phone",{p_browser:sha(token),p_nonce:nonce,p_challenge:sha(challengeCode(token,nonce))}))))return res.sendStatus(409);
+    return res.json(await status(await lookup(token),token));
+  },true));
+  app.post("/api/motorista/inscricao/concluir-contato",route(async(req,res)=>{
+    const token=device(req),row=await lookup(token);
+    if(!live(row)||!row.email_first||!row.email_verified_at||!row.whatsapp_verified_at||row.status!=="awaiting_email"||!row.auth_user_id)return res.sendStatus(409);
+    if(!read(await timed(db.rpc("nave_onboarding_finalize",{p_browser:sha(token),p_user:row.auth_user_id}))))return res.sendStatus(409);
+    return res.json(await status(await lookup(token),token));
   },true));
 
   app.post("/api/motorista/inscricao/convite",route(async(req,res)=>{

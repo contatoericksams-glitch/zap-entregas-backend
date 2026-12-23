@@ -283,11 +283,11 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
 
   app.get("/central/api/inscricoes",protect(async(req,res,s)=>{
     const page=getPage(req);if(page===null)return res.sendStatus(400);
-    const list=read(await paged(db.from("nave_driver_onboarding").select("id,full_name,email,phone_e164,status,created_at,expires_at,whatsapp_verified_at,email_verified_at,auth_user_id,reviewed_at,reviewed_by").order("created_at",{ascending:false}).order("id"),page));
+    const list=read(await paged(db.from("nave_driver_onboarding").select("id,full_name,email,phone_e164,declared_phone_e164,email_first,status,created_at,expires_at,whatsapp_verified_at,email_verified_at,auth_user_id,reviewed_at,reviewed_by").order("created_at",{ascending:false}).order("id"),page));
     const maskEmail=email=>{const [local,domain]=String(email||"").split("@");return domain?local.slice(0,1)+"•••@"+domain:"—";};
     const maskPhone=phone=>phone?"+••••••"+String(phone).slice(-4):"—";
-    return respond(res,list.map(r=>({id:r.id,full_name:r.full_name,email_masked:maskEmail(r.email),phone_masked:maskPhone(r.phone_e164),
-      status:Date.parse(r.expires_at)<=Date.now()?"expired":r.status,created_at:r.created_at,whatsapp_verified:Boolean(r.whatsapp_verified_at),
+    return respond(res,list.map(r=>({id:r.id,full_name:r.full_name,email_masked:maskEmail(r.email),phone_masked:maskPhone(r.phone_e164||r.declared_phone_e164),
+      status:Date.parse(r.expires_at)<=Date.now()?"expired":r.status,pre_registration:Boolean(r.email_first&&r.email_verified_at&&!r.whatsapp_verified_at),created_at:r.created_at,whatsapp_verified:Boolean(r.whatsapp_verified_at),
       email_verified:Boolean(r.email_verified_at),own:r.auth_user_id===s.user,reviewed_at:r.reviewed_at,reviewed_by:r.reviewed_by})),page);
   }));
   app.post("/central/api/inscricoes/:id/decidir",protect(async(req,res,s)=>{

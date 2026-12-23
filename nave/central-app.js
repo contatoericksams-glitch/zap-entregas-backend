@@ -106,6 +106,7 @@ function driverRow(row){
 
 function inscriptionRow(row){
   const box=recordTitle(row.full_name,"Inscrição "+date(row.created_at)+" · "+row.email_masked+" · "+row.phone_masked,row.status);
+  if(row.pre_registration)box.append(el("small","Pré-inscrição: e-mail confirmado. Telefone declarado ainda não confirmado; sem autorização de PIN."));
   box.append(el("small","WhatsApp: "+(row.whatsapp_verified?"número confirmado":"pendente")+" · E-mail: "+(row.email_verified?"confirmado":"pendente")));
   if(row.reviewed_at)box.append(el("small","Decisão "+date(row.reviewed_at)+" · Responsável "+row.reviewed_by));
   if(row.own)box.append(el("small","Seu próprio cadastro: somente outro responsável pode autorizar convite."));

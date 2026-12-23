@@ -1,7 +1,7 @@
 "use strict";
 const $=id=>document.getElementById(id);
 const api="/api/motorista/inscricao/";
-const panels=["start","whatsapp","email-step","pending","authorized","activated","ended"];
+const panels=["start","whatsapp","email-step","wa-renew","wa-unavailable","contact-verified","pending","authorized","activated","ended"];
 let current="new",busy=false,serial=0;
 const displayError=e=>e.status===429?"Muitas tentativas. Aguarde antes de continuar.":e.status===409?"Não foi possível continuar. Confirme a situação com a Central, especialmente se já tinha cadastro ou veículo registrado.":e.status===401?"Código não confirmado. Revise e tente novamente.":e.status===400?"Revise os dados informados.":e.status===404?"A inscrição está temporariamente fechada. Nenhum cadastro foi liberado.":"A etapa está temporariamente indisponível. Não faça outro cadastro; atualize a situação.";
 function message(s){$("notice").textContent=s||"";}
@@ -15,14 +15,20 @@ function render(view){
   for(const id of panels)$(id).hidden=true;
   $("refresh").hidden=current==="new";
   switch(current){
-    case "new": $("start").hidden=false;break;
+    case "new": $("start").hidden=false;$("phone-field").hidden=!view.emailFirst;$("phone").required=Boolean(view.emailFirst);break;
     case "awaiting_whatsapp":
       $("whatsapp").hidden=false;
       if(typeof view.whatsappUrl==="string"&&/^https:\/\/wa\.me\/55\d{10,11}\?text=CADASTRO%20MOTORISTA%20[A-Za-z0-9_-]{22}$/.test(view.whatsappUrl))$("wa-link").href=view.whatsappUrl;
       else $("wa-link").removeAttribute("href");
       break;
+    case "awaiting_email_first":
     case "awaiting_email":
+      $("email-heading").textContent=current==="awaiting_email_first"?"Confirme seu e-mail":"WhatsApp confirmado";
+      $("email-intro").textContent=current==="awaiting_email_first"?"Confirme seu e-mail com o código recebido para registrar a pré-inscrição. Depois confirme seu WhatsApp. Nenhum acesso a corridas será liberado.":"Seu contato está registrado. Precisamos verificar o e-mail antes da análise do convite.";
       $("email-step").hidden=false;$("email-available").hidden=!view.emailAvailable;$("email-unavailable").hidden=Boolean(view.emailAvailable);break;
+    case "whatsapp_renew":$("wa-renew").hidden=false;break;
+    case "whatsapp_unavailable":$("wa-unavailable").hidden=false;break;
+    case "contact_verified":$("contact-verified").hidden=false;break;
     case "awaiting_admin":$("pending").hidden=false;break;
     case "authorized":case "invite_issued":$("authorized").hidden=false;break;
     case "activated":$("activated").hidden=false;break;
@@ -44,7 +50,7 @@ async function perform(button,fn){
 $("start-form").addEventListener("submit",e=>{
   e.preventDefault();const form=e.currentTarget,button=form.querySelector("button");
   perform(button,async()=>{
-    const response=await request("iniciar",{name:$("name").value,email:$("email").value,make:$("make").value,model:$("model").value,plate:$("plate").value,year:Number($("year").value),electric:$("electric").checked,consent:$("consent").checked});
+    const response=await request("iniciar",{name:$("name").value,email:$("email").value,phone:$("phone").value,make:$("make").value,model:$("model").value,plate:$("plate").value,year:Number($("year").value),electric:$("electric").checked,consent:$("consent").checked});
     if(response.status!=="new")form.reset();render(response);
   });
 });
@@ -55,6 +61,8 @@ $("email-form").addEventListener("submit",e=>{
   e.preventDefault();const button=e.currentTarget.querySelector("button"),code=$("otp").value;$("otp").value="";
   perform(button,async()=>render(await request("email/verificar",{code})));
 });
+$("renew-wa").addEventListener("click",()=>perform($("renew-wa"),async()=>render(await request("telefone/renovar",{}))));
+$("finish-contact").addEventListener("click",()=>perform($("finish-contact"),async()=>render(await request("concluir-contato",{}))));
 $("create-pin").addEventListener("click",()=>perform($("create-pin"),async()=>{
   const d=await request("convite",{});
   if(!/^\/motorista\/#ativar=[A-Za-z0-9_-]{43}$/.test(d.location||""))throw Error("invalid invitation");
@@ -63,5 +71,5 @@ $("create-pin").addEventListener("click",()=>perform($("create-pin"),async()=>{
 $("restart").addEventListener("click",()=>perform($("restart"),async()=>render(await request("reiniciar",{}))));
 $("confirm-wa").addEventListener("click",refresh);$("refresh").addEventListener("click",refresh);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh();});
-setInterval(()=>{if(!document.hidden&&["awaiting_whatsapp","awaiting_admin"].includes(current))refresh();},10000);
+setInterval(()=>{if(!document.hidden&&["awaiting_whatsapp","awaiting_admin","whatsapp_unavailable"].includes(current))refresh();},10000);
 refresh();
