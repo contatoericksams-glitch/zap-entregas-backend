@@ -14,7 +14,7 @@ const inviteToken=token=>derive(token,"nave-onboarding-device-v1");
 const timed=q=>q.abortSignal(AbortSignal.timeout(8000));
 const read=r=>{if(r.error)throw r.error;return r.data;};
 const fetchLimited=(url,init={})=>fetch(url,{...init,signal:init.signal?AbortSignal.any([init.signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000)});
-const fields="id,status,full_name,email,created_at,challenge_expires_at,expires_at,whatsapp_verified_at,email_verified_at,invite_hash,driver_id,otp_requested_at,auth_user_id,email_first,declared_phone_e164,phone_challenge_nonce";
+const fields="id,status,full_name,email,created_at,challenge_expires_at,expires_at,whatsapp_verified_at,email_verified_at,invite_hash,driver_id,otp_requested_at,auth_user_id,email_first,declared_phone_e164,phone_challenge_nonce,reviewed_by";
 function mountDriverOnboarding(app,db,env=process.env,{clientFactory=createClient,graphFetcher=fetch}={}){
   const configured=()=>Boolean(db&&env.NAVE_DRIVER_ONBOARDING==="true"&&env.NAVE_DRIVER_PIN==="true"&&env.NAVE_COMMERCIAL_DRIVER_ACCEPTANCE==="true"&&/^[a-f0-9]{64}$/i.test(env.NAVE_PIN_PEPPER||"")&&WA.test(env.NAVE_DRIVER_ONBOARDING_WA_ID||""));
   let verificationState=env.NAVE_DRIVER_ONBOARDING==="true"?"configuration_required":"disabled",verifying=false;
@@ -37,6 +37,7 @@ function mountDriverOnboarding(app,db,env=process.env,{clientFactory=createClien
     }catch{verificationState="provider_unavailable";console.warn("NAVE onboarding: WhatsApp provider unavailable");return false;}
     finally{verifying=false;}
   }
+  const selfPinEnabled=()=>env.NAVE_DRIVER_ONBOARDING_SELF_PIN==="true";
   const emailFirstEnabled=()=>env.NAVE_DRIVER_ONBOARDING_EMAIL_FIRST==="true";
   const accessible=()=>active()||(configured()&&emailFirstEnabled());
   const otpReady=()=>{
@@ -49,9 +50,9 @@ function mountDriverOnboarding(app,db,env=process.env,{clientFactory=createClien
   const lookup=async token=>token?read(await timed(db.from("nave_driver_onboarding").select(fields).eq("browser_hash",sha(token)).maybeSingle())):null;
   const live=row=>row&&Date.parse(row.expires_at)>Date.now();
   async function status(row,token){
-    if(!row)return {status:"new",emailAvailable:otpReady(),emailFirst:emailFirstEnabled()};
+    if(!row)return {status:"new",emailAvailable:otpReady(),emailFirst:emailFirstEnabled(),selfPin:selfPinEnabled()};
     if(!live(row))return {status:"expired",emailAvailable:otpReady()};
-    const view={status:row.status,emailAvailable:otpReady(),whatsappVerified:Boolean(row.whatsapp_verified_at),emailVerified:Boolean(row.email_verified_at)};
+    const view={status:row.status,selfPin:selfPinEnabled(),emailAvailable:otpReady(),whatsappVerified:Boolean(row.whatsapp_verified_at),emailVerified:Boolean(row.email_verified_at)};
     if(row.email_first&&row.status==="awaiting_whatsapp"&&!row.email_verified_at)return {...view,status:"awaiting_email_first"};
     if(row.email_first&&row.status==="awaiting_email"&&row.email_verified_at&&row.whatsapp_verified_at)return {...view,status:"contact_verified"};
     if(row.status==="awaiting_whatsapp"){
@@ -60,6 +61,7 @@ function mountDriverOnboarding(app,db,env=process.env,{clientFactory=createClien
       const message="CADASTRO MOTORISTA "+challengeCode(token,row.email_first?row.phone_challenge_nonce:null);
       view.whatsappUrl="https://wa.me/"+env.NAVE_DRIVER_ONBOARDING_WA_ID+"?text="+encodeURIComponent(message);
     }
+    if(row.status==="awaiting_admin"&&selfPinEnabled()&&row.whatsapp_verified_at&&row.email_verified_at&&row.driver_id&&!row.reviewed_by)return {...view,status:"ready_to_pin"};
     if(row.status==="invite_issued"&&row.invite_hash){
       const inv=read(await timed(db.from("nave_device_invites").select("used_at").eq("secret_hash",row.invite_hash).maybeSingle()));
       if(inv?.used_at)view.status="activated";
@@ -108,7 +110,7 @@ function mountDriverOnboarding(app,db,env=process.env,{clientFactory=createClien
   app.post("/api/motorista/inscricao/reiniciar",route(async(req,res)=>{
     const token=device(req),row=await lookup(token),view=await status(row,token);
     if(!["new","expired","challenge_expired","rejected"].includes(view.status))return res.sendStatus(409);
-    res.clearCookie(COOKIE,options);return res.json({status:"new",emailAvailable:otpReady(),emailFirst:emailFirstEnabled()});
+    res.clearCookie(COOKIE,options);return res.json({status:"new",emailAvailable:otpReady(),emailFirst:emailFirstEnabled(),selfPin:selfPinEnabled()});
   },true));
 
   app.post("/api/motorista/inscricao/email/enviar",route(async(req,res)=>{
@@ -164,8 +166,13 @@ function mountDriverOnboarding(app,db,env=process.env,{clientFactory=createClien
 
   app.post("/api/motorista/inscricao/convite",route(async(req,res)=>{
     const token=device(req),row=await lookup(token);
-    if(!live(row)||!["authorized","invite_issued"].includes(row.status))return res.sendStatus(409);
-    const invitation=inviteToken(token), ok=read(await timed(db.rpc("nave_onboarding_issue_invite",{p_browser:sha(token),p_invite:sha(invitation)})));
+    if(!live(row))return res.sendStatus(409);
+    const selfIssued=row.status==="invite_issued"&&!row.reviewed_by;
+    const selfStart=selfPinEnabled()&&row.status==="awaiting_admin"&&!row.reviewed_by;
+    if(!selfStart&&!["authorized","invite_issued"].includes(row.status))return res.sendStatus(409);
+    // Prior manual authorizations retain their original route; no backfill.
+    const rpc=selfStart||selfIssued?"nave_onboarding_issue_verified_invite":"nave_onboarding_issue_invite";
+    const invitation=inviteToken(token), ok=read(await timed(db.rpc(rpc,{p_browser:sha(token),p_invite:sha(invitation)})));
     if(!ok)return res.sendStatus(409);
     // Fragmento não é enviado ao servidor; a tela de PIN já limpa a URL.
     return res.json({location:"/motorista/#ativar="+encodeURIComponent(invitation)});

@@ -7,7 +7,7 @@ const recoveryParams=new URLSearchParams(location.search);let recoveryCode=recov
 if(location.search||location.hash)history.replaceState(null,"","/central/");
 const stateLabels={
   pending:"Pendente",under_review:"Em revisão",approved:"Aprovado documentalmente",rejected:"Rejeitado",
-  awaiting_whatsapp:"Aguardando WhatsApp",awaiting_email:"Aguardando e-mail",awaiting_admin:"Aguardando convite da Central",authorized:"Convite autorizado",invite_issued:"Convite emitido",
+  awaiting_whatsapp:"Aguardando WhatsApp",awaiting_email:"Aguardando e-mail",awaiting_admin:"Aguardando convite da Central",ready_to_pin:"Pode criar PIN e enviar documentos",authorized:"Convite autorizado",invite_issued:"Convite emitido",
   suspended:"Suspenso",expired:"Expirado",inactive:"Inativo",dispatching:"Buscando motorista",
   accepted:"Aceita",arriving:"Chegada ao embarque",in_progress:"Em andamento",completed:"Concluída",
   cancelled:"Cancelada",canceled:"Cancelada",draft:"Rascunho",quoted:"Cotada",paid:"Pagamento registrado",
@@ -110,7 +110,7 @@ $("close-detail").addEventListener("click",()=>{$("detail").hidden=true;currentD
 
 const tabMeta={
   motoristas:["Motoristas","Cadastros reais da base NAVE. A decisão sobre cada arquivo depende da conferência humana e revisão independente."],
-  inscricoes:["Inscrições e PIN","Acompanhe a prova de contato iniciada pelo candidato. Autorizar o convite permite criar PIN neste navegador, não aprova o motorista, não comprova identidade documental e não libera corridas."],
+  inscricoes:["Inscrições e PIN","Acompanhe as provas de contato e o envio de documentos. O PIN permite apenas acesso ao cadastro pendente; não comprova identidade documental, não aprova motorista nem libera corridas."],
   corridas:["Corridas, pagamentos e repasses","Somente corridas comerciais registradas. Não são exibidos endereços ou mensagens dos passageiros. Confirmado significa conciliação registrada no sistema, não comprovante enviado pelo cliente. O repasse é apenas acompanhamento de valores brutos; não há transferência nem cálculo de comissão aqui."],
   auditoria:["Histórico de revisão","Mudanças de estado registradas pela base, com identificador do responsável e data/hora."]
 };
