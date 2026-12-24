@@ -34,19 +34,23 @@ function createPrivateLookup({baseUrl, getJson, insideTestArea}) {
 }
 function fromRow(req,phase) {
  const a=req[phase+"_lat"],b=req[phase+"_lng"],label=req[phase+"_label"];
+ const placeId=req[phase+"_google_place_id"];
+ if(a==null&&b==null&&typeof placeId==="string"&&/^[-\w]{6,160}$/.test(placeId)&&label)return {placeId,label,source:"google-place-id"};
  if(a==null||b==null||!label)return null;
  const lat=Number(a),lng=Number(b);
  return Number.isFinite(lat)&&Number.isFinite(lng)?{lat,lng,label}:null;
 }
 function revision(req,phase,point) {
- return createHash("sha256").update(JSON.stringify([req.id,phase,req.updated_at,point.lat,point.lng])).digest("hex").slice(0,24);
+ const fields=[req.id,phase,req.updated_at,point.lat,point.lng];
+ if(point.placeId)fields.push(point.placeId,point.label);
+ return createHash("sha256").update(JSON.stringify(fields)).digest("hex").slice(0,24);
 }
 function confirmationCard(req,phase,point) {
  const id=revision(req,phase,point), code=id.slice(0,10).toUpperCase();
  const label=phase==="pickup"?"embarque":"destino";
  const unidentified=point.label==="Localização enviada pelo WhatsApp";
  const supplied=point.label.startsWith("Endereço informado por você: ");
- return {kind:"pilot_point_confirmation",location:(unidentified||supplied)?{latitude:point.lat,longitude:point.lng,name:("NAVE · "+label),address:point.label.slice(0,180)}:null,
+ return {kind:"pilot_point_confirmation",location:(!point.placeId&&(unidentified||supplied))?{latitude:point.lat,longitude:point.lng,name:("NAVE · "+label),address:point.label.slice(0,180)}:null,
   text:"📍 Confirme o "+label+":\n"+(unidentified?"Pino enviado por você. Não consegui identificar o endereço escrito desse ponto. Confira o pino para confirmar. Para acrescentar o endereço, envie *ENDEREÇO: rua, número e bairro* antes de confirmar.":point.label+(point.source==="IBGE"?"\nFonte do endereço: IBGE (CNEFE/Censo 2022).":"")+(supplied?"\nConfira se esse endereço corresponde ao pino que você enviou.":""))+"\n\nSe precisar responder por texto: *CONFIRMAR "+code+"* ou *CORRIGIR "+code+"*.",
   buttons:[{id:"nave_point_yes_"+id,title:"Confirmar"},{id:"nave_point_no_"+id,title:"Corrigir"}]};
 }

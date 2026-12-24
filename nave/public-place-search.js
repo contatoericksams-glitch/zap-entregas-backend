@@ -80,7 +80,8 @@ function parsePlaces(payload,query){
         continue;
       }
     }else if(!wordz.length||!wordz.every(w=>candidateName.includes(w)))continue;
-    found.push({name:query.road?address:name,address,label:query.road?address:name+" · "+address,placeId:place.id,source});
+    const precisePublic=!query.road&&Boolean(component("route")&&component("street_number")&&components.some(c=>c.types?.includes("country")&&c.shortText==="BR")&&components.some(c=>c.types?.includes("administrative_area_level_1")&&c.shortText==="PR"));
+    found.push({name:query.road?address:name,address,label:query.road?address:name+" · "+address,placeId:place.id,source,city:query.city,locationType:precisePublic?"PUBLIC_PLACE":null,route:clean(component("route")),number:clean(component("street_number")),district:clean(component("sublocality_level_1")??component("sublocality")??component("neighborhood"))});
   }
   const dedup=[...new Map(found.map(p=>[fold(p.name)+"|"+fold(p.address),p])).values()];
   const streetNames=new Set(streets.map(p=>fold(p.street)));
@@ -240,7 +241,7 @@ async function googlePlaceDetails({id,key,fetcher=globalThis.fetch,timeoutMs=400
     const municipality=components.filter(x=>x.types?.some(t=>["locality","administrative_area_level_2","sublocality","sublocality_level_1"].includes(t))).map(x=>fold(x.longText??""));
     const verifiedCity=Object.values(cityNames).find(x=>municipality.includes(fold(x)));
     if(!verifiedCity||component("administrative_area_level_1")?.shortText!=="PR"||component("country")?.shortText!=="BR")return null;
-    return name&&address?{name,address,label:address,placeId:id,isStreet:place.types?.includes("route"),city:verifiedCity}:null;
+    return name&&address?{name,address,label:address,placeId:id,isStreet:place.types?.includes("route"),city:verifiedCity,route:clean(component("route")?.longText),number:clean(component("street_number")?.longText),verifiedPremise:Boolean(component("route")?.longText&&component("street_number")?.longText)}:null;
   }catch{return null;}
 }
 module.exports={publicQuery,addressQuery,parsePlaces,publicPlaceSearch,streetPrefixQuery,parseStreetSuggestions,geocodeCandidates,reverseGeocode,googlePlaceDetails};
