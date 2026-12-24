@@ -35,3 +35,5 @@ end;
 $$;
 revoke all on function public.nave_reserve_natural_ai_call(integer,text,integer) from public,anon,authenticated;
 grant execute on function public.nave_reserve_natural_ai_call(integer,text,integer) to service_role;
+alter table public.nave_wa_ride_requests add column if not exists destination_first boolean not null default false;
+alter table public.nave_wa_ride_requests add column if not exists natural_card_revision text;

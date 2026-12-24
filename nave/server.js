@@ -123,7 +123,7 @@ async function sendWhatsAppMessage(to, message) {
   if (message?.kind === "pilot_point_confirmation" && message.location) {
     const pin = await send({ ...base, type:"location", location:message.location }).catch(() => null);
     if (!pin?.ok) {
-      textPayload.text.body += "\n\nConfira o pino que você enviou acima.";
+      textPayload.text.body += "\n\nConfira o local que você enviou acima.";
       buttonPayload.interactive.body.text = textPayload.text.body;
     }
   }
@@ -199,7 +199,7 @@ async function processWebhook(payload) {
             : await handlePassengerMessage(contactId, message));
           await sendWhatsAppMessage(message.from, reply);
         } else {
-          await sendWhatsAppMessage(message.from, "NAVE ⚡ Envie uma mensagem de texto. Digite COTAR para ver uma estimativa.");
+          await sendWhatsAppMessage(message.from, "Oi! Pode me dizer por texto pra onde você vai?");
         }
         await supabase.from("nave_wa_message_events")
           .update({ processed_at: new Date().toISOString(), delivery_status: "processed" })
