@@ -2,7 +2,7 @@
 (() => {
  const $=id=>document.getElementById(id);
  const notice=$("notice"),hint=$("hint"),quote=$("quote"),result=$("result");
- const data={pickup:null,destination:null};let session=null,sessionPromise=null,quoteRun=0,routeReady=false;
+ const data={pickup:null,destination:null};let session=null,sessionPromise=null,quoteRun=0,routeReady=false,currentQuote=null,authenticated=false;
  const msg={entrada:"Digite pelo menos três letras ou um endereço válido.",limite:"Limite de consultas atingido. Tente novamente em alguns instantes.",busca:"A busca está temporariamente indisponível. Tente novamente.",fora_area:"Escolha um endereço em Toledo, Ouro Verde do Oeste ou Novo Sobradinho.",sessao:"Sua sessão terminou. Escolha novamente os dois endereços.",indisponivel:"A consulta de endereços ainda não está disponível. Tente mais tarde.",confirme:"Confirme dois endereços diferentes.",rota:"O valor está indisponível agora. Seus endereços continuam selecionados.",aguarde:"Aguarde um instante e tente novamente.",desatualizado:"As sugestões foram atualizadas. Tente novamente."};
  function friendly(error){return msg[error?.code]||"Não foi possível concluir agora. Confira sua conexão e tente novamente.";}
  async function post(path,body,signal){
@@ -15,9 +15,9 @@
   quote.disabled=!(data.pickup?.revision&&data.destination?.revision)||!routeReady;
   hint.textContent=!routeReady&&session?"A consulta de valor ainda não está disponível.":data.pickup?.revision&&data.destination?.revision?"Confira os locais e consulte o valor.":"Selecione os dois endereços nas sugestões.";
  }
- function clearResult(){quoteRun++;result.hidden=true;updateQuote();}
+ function clearResult(){quoteRun++;currentQuote=null;result.hidden=true;$("account-box").hidden=true;updateQuote();}
  function invalidateSession(){
-  session=null;routeReady=false;for(const field of Object.values(data)){if(!field)continue;field.revision=null;field.selectedId=null;field.reset=true;field.status.textContent="Escolha o endereço novamente.";field.status.className="field-status";}
+  session=null;routeReady=false;authenticated=false;$("account-send").hidden=false;$("account-email").hidden=false;$("account-code-box").hidden=true;for(const field of Object.values(data)){if(!field)continue;field.revision=null;field.selectedId=null;field.reset=true;field.status.textContent="Escolha o endereço novamente.";field.status.className="field-status";}
   clearResult();
  }
  function getSession(){
@@ -106,9 +106,33 @@
    if(!Number.isSafeInteger(r.fareCents)||!Number.isFinite(r.distanceMeters)||!Number.isFinite(r.durationSeconds))throw Error("rota");
    $("price").textContent=new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL"}).format(r.fareCents/100);
    $("metrics").textContent=new Intl.NumberFormat("pt-BR",{maximumFractionDigits:1}).format(r.distanceMeters/1000)+" km · aproximadamente "+Math.max(1,Math.round(r.durationSeconds/60))+" min";
+   currentQuote=r.quoteId??null;
+   $("account-box").hidden=!(r.accountConfigured&&currentQuote);
+   $("account-status").textContent="";
+   if(authenticated&&currentQuote&&!$("account-box").hidden)void bindCurrent();
    result.hidden=false;notice.textContent="";result.scrollIntoView({behavior:"smooth",block:"nearest"});
   }catch(error){if(run!==quoteRun)return;if(error.code==="sessao")invalidateSession();notice.textContent=friendly(error);}
   finally{if(run===quoteRun)updateQuote();}
+ });
+ async function bindCurrent(){
+  const id=currentQuote;if(!id)return;
+  try{const r=await post("account/bind",{session:await getSession(),quoteId:id});
+   if(currentQuote!==id)return;
+   $("account-status").textContent="E-mail confirmado. Consulta vinculada à sua conta, válida até "+new Date(r.expiresAt).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})+". Nenhuma corrida ou cobrança foi criada.";
+   $("account-send").hidden=true;$("account-email").hidden=true;$("account-code-box").hidden=true;
+  }catch{$("account-status").textContent="Esta consulta venceu ou não está disponível. Consulte o valor novamente.";}
+ }
+ $("account-send").addEventListener("click",async()=>{
+  const el=$("account-send");el.disabled=true;
+  try{await post("account/send",{session:await getSession(),email:$("account-email").value.trim()});$("account-code-box").hidden=false;$("account-status").textContent="Se o e-mail estiver disponível, você receberá o código."; $("account-code").focus();}
+  catch{$("account-status").textContent="O envio não está disponível agora. Confira o e-mail e aguarde antes de repetir.";}
+  finally{el.disabled=false;}
+ });
+ $("account-verify").addEventListener("click",async()=>{
+  const el=$("account-verify");el.disabled=true;
+  try{await post("account/verify",{session:await getSession(),code:$("account-code").value.trim()});authenticated=true;$("account-code").value="";await bindCurrent();}
+  catch{$("account-status").textContent="Código inválido ou expirado. Confira o código.";}
+  finally{el.disabled=false;}
  });
  let installPrompt=null;
  const install=$("install"),guide=$("install-guide");

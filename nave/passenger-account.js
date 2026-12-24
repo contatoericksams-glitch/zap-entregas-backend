@@ -1,0 +1,67 @@
+"use strict";
+const {createHmac}=require("node:crypto");
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const emailPattern=/^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function createPassengerAccount({db,env=process.env,clientFactory,now=Date.now}){
+ const key=env.SUPABASE_PUBLISHABLE_KEY||env.SUPABASE_ANON_KEY;
+ const secret=env.NAVE_PASSENGER_SESSION_SECRET||env.META_APP_SECRET||"";
+ let configured=false;
+ try{const u=new URL(env.SUPABASE_URL);configured=env.NAVE_PASSENGER_ACCOUNT==="true"&&!!db&&!!key&&secret.length>=32&&u.protocol==="https:"&&u.host===env.NAVE_SUPABASE_AUTH_HOST&&typeof clientFactory==="function";}catch{}
+ const timed=q=>q.abortSignal(AbortSignal.timeout(4000));
+ const read=r=>{if(r.error)throw Error("db");return r.data;};
+ const client=()=>clientFactory(env.SUPABASE_URL,key,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},global:{fetch:(url,init={})=>fetch(url,{...init,signal:init.signal?AbortSignal.any([init.signal,AbortSignal.timeout(12000)]):AbortSignal.timeout(12000)})}});
+ const digest=email=>createHmac("sha256",secret).update("nave-passenger-otp-v1|"+email).digest("hex");
+ async function reserve(email,kind){return read(await timed(db.rpc("nave_reserve_passenger_otp",{p_bucket:digest(email),p_kind:kind})))===true;}
+ async function send(s,email){
+  if(typeof email!=="string"||email.length>254||!emailPattern.test(email))return {error:"email"};
+  email=email.trim().toLowerCase();
+  if(s.otpSending||s.otpVerifying||s.otpSends>=3||(s.otpSentAt&&now()-s.otpSentAt<60000))return {error:"limite"};
+  s.otpSending=true;s.otpSends=(s.otpSends||0)+1;s.otpSentAt=now();
+  try{
+   if(!await reserve(email,"send"))return {error:"limite"};
+   s.otpEmail=email;s.otpAttempts=0;s.authUser=null;
+   const r=await client().auth.signInWithOtp({email,options:{shouldCreateUser:true}});
+   if(r.error){s.otpEmail=null;return {error:"email_indisponivel"};}
+   return {sent:true};
+  }finally{s.otpSending=false;}
+ }
+ async function verify(s,code){
+  if(!s.otpEmail||!s.otpSentAt||now()-s.otpSentAt>10*60000||typeof code!=="string"||!/^\d{6}$/.test(code)||s.otpVerifying||s.otpSending||s.otpAttempts>=5)return {error:"codigo"};
+  s.otpVerifying=true;s.otpAttempts++;
+  try{
+   if(!await reserve(s.otpEmail,"verify"))return {error:"limite"};
+   const r=await client().auth.verifyOtp({email:s.otpEmail,token:code,type:"email"});
+   const u=r.data?.user;
+   if(r.error||!uuid.test(u?.id||"")||u.is_anonymous||!u.email_confirmed_at||String(u.email).toLowerCase()!==s.otpEmail)return {error:"codigo"};
+   // Supabase account is identity only; authorization for driver/Central
+   // remains solely their existing separately managed membership tables.
+   read(await timed(db.from("nave_passenger_web_accounts").upsert({auth_user_id:u.id},{onConflict:"auth_user_id",ignoreDuplicates:true})));
+   s.authUser=u.id;s.otpEmail=null;s.otpSentAt=null;
+   return {authenticated:true};
+  }finally{s.otpVerifying=false;}
+ }
+ async function bind(s,quoteId){
+  if(!s.authUser)return {error:"autenticacao"};
+  const q=s.quote;
+  if(!q||q.id!==quoteId||q.until<=now()||s.fields.pickup.verified?.revision!==q.pickupRevision||s.fields.destination.verified?.revision!==q.destinationRevision)return {error:"cotacao"};
+  const result=read(await timed(db.rpc("nave_bind_passenger_web_quote",{p_id:q.id,p_user:s.authUser,p_pickup:q.pickup,p_destination:q.destination,p_cents:q.cents,p_until:new Date(q.until).toISOString()})));
+  if(result!==true)return {error:"cotacao"};
+  return {quoteId:q.id,expiresAt:new Date(q.until).toISOString(),fareCents:q.cents,rideRequestAvailable:false};
+ }
+ async function status(s,quoteId){
+  if(!s.authUser||!uuid.test(quoteId||""))return {error:"autenticacao"};
+  const q=read(await timed(db.from("nave_passenger_web_quotes").select("id,fare_cents,expires_at,ride_id").eq("id",quoteId).eq("auth_user_id",s.authUser).maybeSingle()));
+  if(!q)return {error:"nao_encontrado"};
+  // No rides can be linked by the public endpoints. Future trusted transaction
+  // must set ride_id atomically only after actual eligible-driver dispatch.
+  if(!q.ride_id)return {status:Date.parse(q.expires_at)>now()?"quote_ready":"expired",fareCents:q.fare_cents,rideRequestAvailable:false};
+  const ride=read(await timed(db.from("nave_wa_ride_requests").select("id,status,quote_is_test_only,fare_quote_cents,requested_payment_method").eq("id",q.ride_id).maybeSingle()));
+  if(!ride||ride.quote_is_test_only!==false||Number(ride.fare_quote_cents)!==Number(q.fare_cents))return {error:"nao_encontrado"};
+  const paid=read(await timed(db.rpc("nave_prepaid_confirmed",{p_ride:ride.id})))===true;
+  // Checkout intentionally not exposed until web-native driver identification
+  // and transactional booking are implemented; do not bypass WhatsApp proof.
+  return {status:ride.status,fareCents:q.fare_cents,paymentConfirmed:paid,checkoutAvailable:false};
+ }
+ return {configured,send,verify,bind,status};
+}
+module.exports={createPassengerAccount};

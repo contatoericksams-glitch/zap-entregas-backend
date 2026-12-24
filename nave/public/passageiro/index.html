@@ -37,6 +37,12 @@
 <section id="result" class="result" aria-label="Resumo da viagem" hidden>
 <div class="result-top"><span>PRIMEIRA CLASSE</span><span translate="no">Google Maps</span></div>
 <div class="price" id="price"></div><p id="metrics"></p>
+<div id="account-box" hidden>
+<h2>Identifique-se</h2><p>Confirme seu e-mail para vincular esta consulta à sua conta NAVE.</p>
+<label for="account-email">Seu e-mail</label><div class="input-line"><input type="email" id="account-email" autocomplete="email" maxlength="254" placeholder="nome@exemplo.com"></div>
+<button id="account-send" type="button" class="primary">Enviar código</button>
+<div id="account-code-box" hidden><label for="account-code">Código recebido no e-mail</label><div class="input-line"><input id="account-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></div><button id="account-verify" type="button" class="primary">Confirmar e-mail</button></div>
+<p id="account-status" role="status" aria-live="polite"></p></div>
 <p class="operational">Por enquanto, você pode consultar o valor da viagem. A solicitação de corridas será liberada quando a operação estiver disponível.</p>
 </section>
 <section id="install-guide" class="guide" hidden aria-live="polite"><h2>Leve a NAVE com você</h2><p id="install-instructions"></p><button id="close-guide" type="button">Entendi</button></section>
