@@ -85,9 +85,16 @@ function createPassengerAccount({db,env=process.env,clientFactory,now=Date.now,m
   const [u,v]=await Promise.all([timed(db.from("user_profiles").select("display_name").eq("user_id",r.accepted_driver_id).maybeSingle()),timed(db.from("vehicles").select("make,model,plate").eq("id",r.accepted_vehicle_id).eq("driver_id",r.accepted_driver_id).eq("status","approved").maybeSingle())]);
   const name=read(u)?.display_name,vehicle=read(v);
   if(!name||!vehicle?.make||!vehicle?.model||!vehicle?.plate)return {error:"identificacao"};
+  const prior=read(await timed(db.from("nave_web_driver_identification").select("photo_id,acknowledged_at,driver_name,vehicle_make,vehicle_model,vehicle_plate").eq("ride_id",r.id).eq("auth_user_id",s.authUser).maybeSingle()));
+  if(prior?.acknowledged_at&&prior.photo_id===photo.id&&prior.driver_name&&prior.vehicle_plate&&
+     read(await timed(db.rpc("nave_identification_accepted",{p_ride:r.id})))===true){
+    return {name:prior.driver_name,vehicle:[prior.vehicle_make,prior.vehicle_model].join(" "),plate:prior.vehicle_plate,photo:"data:image/jpeg;base64,"+photo.jpeg.toString("base64"),acknowledged:true};
+  }
   const proof=randomBytes(32).toString("base64url"),hash=createHash("sha256").update(proof).digest("hex");
   if(read(await timed(db.rpc("nave_web_present_identification",{p_ride:r.id,p_user:s.authUser,p_photo:photo.id,p_hash:hash})))!==true)return {error:"identificacao"};
-  return {name,vehicle:[vehicle.make,vehicle.model].join(" "),plate:vehicle.plate,photo:"data:image/jpeg;base64,"+photo.jpeg.toString("base64"),proof};
+  const snapshot=read(await timed(db.from("nave_web_driver_identification").select("driver_name,vehicle_make,vehicle_model,vehicle_plate,proof_hash").eq("ride_id",r.id).eq("auth_user_id",s.authUser).maybeSingle()));
+  if(!snapshot||snapshot.proof_hash!==hash||!snapshot.driver_name||!snapshot.vehicle_plate)return {error:"identificacao"};
+  return {name:snapshot.driver_name,vehicle:[snapshot.vehicle_make,snapshot.vehicle_model].join(" "),plate:snapshot.vehicle_plate,photo:"data:image/jpeg;base64,"+photo.jpeg.toString("base64"),proof};
  }
  async function acknowledge(s,body){
   const r=await ownedRide(s,body?.quoteId);
@@ -100,6 +107,33 @@ function createPassengerAccount({db,env=process.env,clientFactory,now=Date.now,m
   if(!r||!s.authEmail||r.status!=="accepted"||!await webReady())return {error:"indisponivel"};
   return mp.webCheckout(s.authUser,r.id,s.authEmail);
  }
- return {configured,send,verify,bind,status,webReady,requestRide,card,acknowledge,checkout};
+  async function recover(s){
+  if(!s.authUser)return {error:"autenticacao"};
+  if(env.NAVE_PASSENGER_WEB_COMMERCIAL!=="true")return {found:false};
+  const list=read(await timed(db.from("nave_passenger_web_quotes").select("id,ride_id,fare_cents,created_at").eq("auth_user_id",s.authUser).not("ride_id","is",null).order("created_at",{ascending:false}).limit(20)))??[];
+  let latest=null;
+  for(const q of list){
+   const r=await ownedRide(s,q.id);if(!r)continue;
+   const item={quoteId:q.id,status:r.status,fareCents:q.fare_cents};
+   if(["dispatching","accepted","arriving","in_progress"].includes(r.status))return {found:true,...item};
+   if(!latest&&r.status==="completed")latest=item;
+  }
+  return latest?{found:true,...latest}:{found:false};
+ }
+ async function cancel(s,quoteId){
+  if(!s.authUser||!uuid.test(quoteId||""))return {error:"autenticacao"};
+  const r=await ownedRide(s,quoteId);if(!r)return {error:"nao_encontrado"};
+  const result=read(await timed(db.rpc("nave_cancel_web_ride",{p_user:s.authUser,p_quote:quoteId})));
+  return {status:result};
+ }
+ async function receipt(s,quoteId){
+  const r=await ownedRide(s,quoteId);if(!r||r.status!=="completed")return {error:"nao_encontrado"};
+  const state=read(await timed(db.rpc("nave_generate_web_ride_receipt",{p_ride:r.id})));
+  if(state!=="issued")return {status:state};
+  const row=read(await timed(db.from("nave_web_ride_receipts").select("receipt_id,issued_at,payload").eq("ride_id",r.id).eq("auth_user_id",s.authUser).maybeSingle()));
+  return row?{status:"issued",receipt:row}:{error:"nao_encontrado"};
+ }
+ function logout(s){s.authUser=null;s.authEmail=null;s.otpEmail=null;s.otpSentAt=null;return {signedOut:true};}
+ return {configured,send,verify,bind,status,webReady,requestRide,card,acknowledge,checkout,recover,cancel,receipt,logout};
 }
 module.exports={createPassengerAccount};

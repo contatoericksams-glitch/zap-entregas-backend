@@ -129,5 +129,4 @@ begin
     where ride_request_id = v_ride_id and status = 'pending';
   return v_ride_id;
 end;
-$function$
-
+$function$;

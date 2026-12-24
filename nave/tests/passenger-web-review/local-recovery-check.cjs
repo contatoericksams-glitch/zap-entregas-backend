@@ -1,0 +1,16 @@
+const assert=require("node:assert/strict"),{createPassengerAccount}=require("../../passenger-account");
+const user="00000000-1111-2222-3333-444444444444",other="11111111-1111-2222-3333-444444444444",qid="20000000-1111-2222-3333-444444444444",rid="30000000-1111-2222-3333-444444444444";
+let status="accepted",uncertain=true,receiptState="pending_gps",calls=[];
+const db={rpc(name,args){calls.push(name);return {abortSignal:async()=>({error:null,data:name==="nave_cancel_web_ride"?(uncertain?"payment_review":(status="cancelled","cancelled")):name==="nave_generate_web_ride_receipt"?receiptState:false})}},from(name){let f={},list=false;return {select(){return this},eq(k,v){f[k]=v;return this},not(){list=true;return this},order(){return this},limit(){return this},maybeSingle(){return this},abortSignal:async()=>({error:null,data:name==="nave_passenger_web_quotes"?(f.auth_user_id!==user?null:list?[{id:qid,ride_id:rid,fare_cents:1500}]:{ride_id:rid,fare_cents:1500}):name==="nave_wa_ride_requests"&&f.web_passenger_id===user?{id:rid,status,fare_quote_cents:1500,quote_is_test_only:false}:name==="nave_web_ride_receipts"&&f.auth_user_id===user?{receipt_id:"fixture",payload:{observed_distance_m:3000,total_cents:1500}}:null})}}};
+const env={NAVE_PASSENGER_ACCOUNT:"true",NAVE_PASSENGER_WEB_COMMERCIAL:"true",SUPABASE_URL:"https://fixture.supabase.co",NAVE_SUPABASE_AUTH_HOST:"fixture.supabase.co",SUPABASE_ANON_KEY:"fixture",META_APP_SECRET:"x".repeat(32)};
+(async()=>{const a=createPassengerAccount({db,env,clientFactory:()=>{}});const s={authUser:user};
+assert.equal((await a.recover({})).error,"autenticacao");assert.equal((await a.recover({authUser:other})).found,false);
+assert.equal((await a.recover(s)).quoteId,qid);assert.equal((await a.recover(s)).status,"accepted");
+assert.equal((await a.cancel(s,qid)).status,"payment_review");assert.equal(status,"accepted");
+uncertain=false;assert.equal((await a.cancel(s,qid)).status,"cancelled");
+status="completed";assert.equal((await a.recover(s)).status,"completed");
+assert.equal((await a.receipt(s,qid)).status,"pending_gps");receiptState="issued";assert.equal((await a.receipt(s,qid)).receipt.payload.total_cents,1500);
+assert.equal((await a.receipt({authUser:other},qid)).error,"nao_encontrado");
+assert.ok(!calls.some(x=>/google|payment_link|claim_checkout/.test(x)));
+console.log("PASS: owner recovery without current quote or Google, uncertain payment cancellation denied, valid cancellation, receipt pending GPS, issued own data, foreign receipt denied.");
+})().catch(e=>{console.error(e);process.exitCode=1});

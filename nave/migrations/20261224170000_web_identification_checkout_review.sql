@@ -116,8 +116,7 @@ begin
     return receipt;
   end if;
   return 'paid_web';
-end; $function$
-
+end; $function$;
 create or replace function public.nave_web_release_ready()
 returns boolean language sql stable security definer set search_path='' as $$
  select exists(select 1 from public.nave_web_dispatch_release where singleton is true and enabled is true);
@@ -230,5 +229,4 @@ begin
     where ride_request_id = v_ride_id and status = 'pending';
   return v_ride_id;
 end;
-$function$
-
+$function$;
