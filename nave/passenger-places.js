@@ -22,10 +22,17 @@ function locality(d){
  const district=clean(get("sublocality_level_1")?.longText||get("sublocality")?.longText||get("neighborhood")?.longText||get("administrative_area_level_3")?.longText,80);
  const city=fold(district)==="novo sobradinho"?"Novo Sobradinho":municipality==="toledo"?"Toledo":"Ouro Verde do Oeste";
  const route=clean(get("route")?.longText,100),number=clean(get("street_number")?.longText,20),address=clean(d.formattedAddress,200);
- if(!route||!address||d.id==null||!idPattern.test(d.id))return null;
+ if(!address||d.id==null||!idPattern.test(d.id))return null;
  const types=Array.isArray(d.types)?d.types:[];
  // Routes, neighborhoods, postal codes and area-only results cannot define a pickup point.
- const precise=Boolean(number&&/^\d{1,6}[a-zA-Z]?$/.test(number)&&!types.includes("route")&&!types.some(t=>["locality","sublocality","postal_code","administrative_area_level_2","administrative_area_level_3"].includes(t)));
+ const areaOnly=types.includes("route")||types.some(t=>["locality","sublocality","postal_code","administrative_area_level_2","administrative_area_level_3","neighborhood","political"].includes(t));
+ const numbered=Boolean(number&&/^\d{1,6}[a-zA-Z]?$/.test(number));
+ // A physical establishment or premise can have a valid Maps location
+ // without a street number (e.g. S/N); never treat a route or area as precise.
+ const lat=d.location?.latitude,lng=d.location?.longitude;
+ const physical=types.some(t=>["establishment","premise","subpremise"].includes(t))&&Number.isFinite(lat)&&Number.isFinite(lng)&&lat>=-25.1&&lat<=-24.3&&lng>=-54.5&&lng<=-53.25;
+ const precise=Boolean(!areaOnly&&((route&&numbered)||physical));
+ if(!precise&&!route)return null;
  return {city,district,route,number,address,precise};
 }
 function mountPassengerPlaces(app,supabase,{env=process.env,fetcher=globalThis.fetch,now=Date.now,logger=console}={}){
@@ -126,7 +133,7 @@ function mountPassengerPlaces(app,supabase,{env=process.env,fetcher=globalThis.f
    const url=new URL("https://places.googleapis.com/v1/places/"+encodeURIComponent(id));
    url.searchParams.set("sessionToken",f.googleToken);url.searchParams.set("languageCode","pt-BR");url.searchParams.set("regionCode","BR");
    const response=await fetcher(url.toString(),{method:"GET",redirect:"error",signal:AbortSignal.timeout(4000),
-    headers:headers("id,formattedAddress,addressComponents,types")});
+    headers:headers("id,formattedAddress,addressComponents,types,location")});
    if(!response.ok)return fail(res,response.status===429?429:503,"busca");
    const d=await response.json(),place=locality(d);
    if(s.fields[field]!==f||d.id!==id||!place)return fail(res,422,"fora_area");

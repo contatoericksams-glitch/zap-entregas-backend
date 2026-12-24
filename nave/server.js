@@ -21,6 +21,10 @@ const path = require("node:path");
 const app = express();
 // Páginas públicas de privacidade e exclusão de dados da NAVE.
 app.use(express.static(path.join(__dirname, "public"), { extensions: ["html"], index: false }));
+// Express static has index:false for the existing site. Serve the passenger
+// entry explicitly so the installed app start_url and offline shell work.
+app.get(/^\/passageiro$/, (_req,res)=>res.redirect(308,"/passageiro/"));
+app.get(/^\/passageiro\/$/, (_req,res)=>res.sendFile(path.join(__dirname,"public","passageiro","index.html")));
 const config = {
   port: Number(process.env.PORT || 3000),
   verifyToken: process.env.WA_VERIFY_TOKEN || "",
