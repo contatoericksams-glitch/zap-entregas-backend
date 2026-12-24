@@ -11,8 +11,9 @@ function googleWaypoint(point) {
     return {location:{latLng:{latitude:point.lat,longitude:point.lng}}};
   throw Error("invalid_google_waypoint");
 }
+function routeApiKey(env){return env.NAVE_GOOGLE_ROUTES_API_KEY||env.NAVE_GOOGLE_PLACES_API_KEY||"";}
 function googleRouteConfigured(env=process.env){
-  return env.NAVE_GOOGLE_ROUTES_LOOKUP==="true"&&!!env.NAVE_GOOGLE_ROUTES_API_KEY;
+  return env.NAVE_GOOGLE_ROUTES_LOOKUP==="true"&&Boolean(routeApiKey(env));
 }
 function googleNavigationLink(point) {
   const waypoint=googleWaypoint(point);
@@ -27,7 +28,7 @@ function createGoogleRouteClient({env=process.env,fetcher=globalThis.fetch,timeo
     const origin=googleWaypoint(pickup),target=googleWaypoint(destination);
     const response=await fetcher(endpoint,{
       method:"POST",redirect:"error",signal:AbortSignal.timeout(timeoutMs),
-      headers:{"X-Goog-Api-Key":env.NAVE_GOOGLE_ROUTES_API_KEY,"X-Goog-FieldMask":"routes.distanceMeters,routes.duration","Content-Type":"application/json"},
+      headers:{"X-Goog-Api-Key":routeApiKey(env),"X-Goog-FieldMask":"routes.distanceMeters,routes.duration","Content-Type":"application/json"},
       body:JSON.stringify({origin,destination:target,travelMode:"DRIVE",routingPreference:"TRAFFIC_UNAWARE",computeAlternativeRoutes:false,languageCode:"pt-BR",units:"METRIC"})
     });
     logger.info?.("NAVE Google Routes status "+([200,400,401,403,429,500,503].includes(response.status)?response.status:"other"));
