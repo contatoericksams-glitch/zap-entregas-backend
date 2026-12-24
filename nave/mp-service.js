@@ -102,9 +102,10 @@ function createMpService(db,env=process.env,fetcher=fetch){
   async function loadLink(token) {
     const o=checked(await timed(db.from("nave_mp_orders").select("*").eq("link_token",token).maybeSingle()));
     if(!o)return null;
+    
+    const r=checked(await timed(db.from("nave_wa_ride_requests").select("status,quote_is_test_only,fare_quote_cents,passenger_contact_id,web_passenger_id").eq("id",o.ride_id).maybeSingle()));
+    if(!r||r.web_passenger_id||r.quote_is_test_only!==false||!["accepted","arriving","in_progress","completed"].includes(r.status)||Number(r.fare_quote_cents)!==Number(o.amount_cents))return null;
     if(["review","refunded","charged_back"].includes(o.status))return o;
-    const r=checked(await timed(db.from("nave_wa_ride_requests").select("status,quote_is_test_only,fare_quote_cents,passenger_contact_id").eq("id",o.ride_id).maybeSingle()));
-    if(!r||r.quote_is_test_only!==false||!["accepted","arriving","in_progress","completed"].includes(r.status)||Number(r.fare_quote_cents)!==Number(o.amount_cents))return null;
     const existing=checked(await timed(db.from("nave_wa_payment_reconciliations").select("ride_id").eq("ride_id",o.ride_id).maybeSingle()));
     if(existing){const paid=checked(await timed(db.rpc("nave_prepaid_confirmed",{p_ride:o.ride_id})));return {...o,status:paid?"paid":"review"};}
     if(Date.now()-Date.parse(o.created_at)>24*3600000)return {...o,status:"expired"};
@@ -123,6 +124,23 @@ function createMpService(db,env=process.env,fetcher=fetch){
     }
     if(result.kind==="pending")checked(await timed(db.from("nave_mp_orders").update({provider_status_at:new Date().toISOString()}).eq("ride_id",row.ride_id)));
     return result.kind;
+  }
+  async function webCheckout(user,ride,email){
+    if(!readyForNew()||env.NAVE_PASSENGER_WEB_COMMERCIAL!=="true"||!uuid.test(user||"")||!uuid.test(ride||"")||!emailValid(email))return {error:"indisponivel"};
+    const rows=checked(await timed(db.rpc("nave_web_mp_prepare",{p_user:user,p_ride:ride,p_allow_card:allowCard()})));
+    let o=rows?.[0];
+    if(!o||o.status!=="pending"||!uuid.test(o.link_token||""))return {error:"identificacao"};
+    if(o.mp_order_id){const url=cleanUrl(o.checkout_url,o.mp_order_id);return url?{checkoutUrl:url}:{error:"indisponivel"};}
+    const hash=crypto.createHmac("sha256",liveSecret).update(o.link_token+"|"+email).digest("hex");
+    const claimed=checked(await timed(db.rpc("nave_mp_claim_checkout",{p_token:o.link_token,p_hash:hash})));
+    o=claimed?.[0];if(!o||o.ride_id!==ride)return {error:"indisponivel"};
+    const mp=client(),available=await mp.methods();
+    if(!await identificationAccepted(ride))return {error:"identificacao"};
+    const params={reference:o.external_reference,amount:Number(o.amount_cents),email,allowCard:o.allow_card,choice:o.payment_choice,available};
+    const result=inspectCreated(await mp.create(params,o.link_token),{...params,test:false,expectedApp});
+    if(result.userId!==expectedSeller)throw Error("provider owner mismatch");
+    checked(await timed(db.from("nave_mp_orders").update({mp_order_id:result.id,checkout_url:result.url,mp_user_id:result.userId,mp_app_id:result.appId}).eq("ride_id",o.ride_id).eq("status","pending").is("mp_order_id",null)));
+    return {checkoutUrl:result.url};
   }
   function mount(app){
     app.get("/pagamento/:token",async(req,res)=>{
@@ -197,6 +215,6 @@ function createMpService(db,env=process.env,fetcher=fetch){
     }
     if(canReconcile()){const timer=setInterval(poll,60000);timer.unref();}
   }
-  return {mount,paymentLink,start,testProbe,enabled,readyForNew,liveProbe,liveStatus,forgetEmail,probe:()=>probe};
+  return {mount,paymentLink,webCheckout,start,testProbe,enabled,readyForNew,liveProbe,liveStatus,forgetEmail,probe:()=>probe};
 }
 module.exports={createMpService};

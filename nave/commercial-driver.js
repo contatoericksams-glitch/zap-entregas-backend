@@ -1,6 +1,7 @@
 "use strict";
 
 const path = require("node:path");
+const {googleNavigationLink}=require("./google-route");
 const { mountDriverDocuments, canSubmit } = require("./driver-documents");
 const { mountDriverRecovery } = require("./driver-recovery");
 const { mountDriverPin } = require("./driver-pin");
@@ -106,18 +107,34 @@ function mountCommercialDriver(app, db, env = process.env) {
         .eq("ride.status","dispatching").eq("ride.quote_is_test_only",false)
         .order("expires_at").limit(20)),
       timed(db.from("nave_wa_ride_requests")
-        .select("id,status,pickup_label,destination_label,fare_quote_cents")
+        .select("id,status,pickup_label,destination_label,fare_quote_cents,web_passenger_id,pickup_google_confirmed_id,destination_google_confirmed_id")
         .eq("accepted_driver_id",id).eq("quote_is_test_only",false)
         .in("status",["accepted","arriving","in_progress"]).maybeSingle()),
     ]);
     const ride=read(activeRide);
     if(ride){
       ride.paymentConfirmed=Boolean(read(await timed(db.rpc("nave_prepaid_confirmed",{p_ride:ride.id}))));
-      if(ride.status==="accepted"&&!ride.paymentConfirmed){ride.pickup_label=null;ride.destination_label=null;}
+      if(!ride.paymentConfirmed){ride.pickup_label=null;ride.destination_label=null;}
+      if(ride.web_passenger_id&&ride.paymentConfirmed){
+        if(ride.pickup_google_confirmed_id&&ride.destination_google_confirmed_id){
+          ride.pickupNavigation=googleNavigationLink({placeId:ride.pickup_google_confirmed_id});
+          ride.destinationNavigation=googleNavigationLink({placeId:ride.destination_google_confirmed_id});
+        }
+      }
+      delete ride.web_passenger_id;delete ride.pickup_google_confirmed_id;delete ride.destination_google_confirmed_id;
     }
-    return res.json({tripGpsEnabled:env.NAVE_COMMERCIAL_TRIP_GPS === "true",dispatchEnabled:env.NAVE_COMMERCIAL_DISPATCH === 'true',driverCode:p.driver_code,vehicles:read(vehicleRows),offers:read(offerRows),ride});
+    const webConsentEnabled=env.NAVE_PASSENGER_WEB_COMMERCIAL==="true";
+    const photoConsent=webConsentEnabled?Boolean(read(await timed(db.from("nave_web_driver_photo_consent").select("driver_id").eq("driver_id",id).maybeSingle()))):false;
+    return res.json({webConsentEnabled,photoConsent,tripGpsEnabled:env.NAVE_COMMERCIAL_TRIP_GPS === "true",dispatchEnabled:env.NAVE_COMMERCIAL_DISPATCH === 'true',driverCode:p.driver_code,vehicles:read(vehicleRows),offers:read(offerRows),ride});
   }));
 
+  app.post("/api/motorista/consentimento-foto-web",protect(async(req,res,id)=>{
+    if(env.NAVE_PASSENGER_WEB_COMMERCIAL!=="true"||req.get("origin")!=="https://nave-whatsapp-backend.onrender.com"||!req.is("application/json")||typeof req.body?.consent!=="boolean")return res.sendStatus(403);
+    if(!eligible(read(await profile(id))))return res.sendStatus(403);
+    if(req.body.consent)read(await timed(db.from("nave_web_driver_photo_consent").upsert({driver_id:id},{onConflict:"driver_id",ignoreDuplicates:true})));
+    else read(await timed(db.from("nave_web_driver_photo_consent").delete().eq("driver_id",id)));
+    return res.json({photoConsent:req.body.consent});
+  }));
   app.post("/api/motorista/disponibilidade", protect(async (req,res,id) => {
     if (env.NAVE_COMMERCIAL_DISPATCH !== "true") return res.sendStatus(404);
     if (req.body?.available === false) {
