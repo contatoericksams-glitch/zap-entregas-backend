@@ -7,6 +7,7 @@ const { createPassengerFlow,probePublicRoute,liveGoogleConfigured } = require(".
 const { createDriverPilot } = require("./driver_pilot");
 const {liveAiIntakeConfigured}=require("./live-ai-intake");
 const {googleRouteConfigured}=require("./google-route");
+const {mountPassengerPlaces}=require("./passenger-places");
 const { createFullAiPilot, aiPilotConfigured } = require("./full-ai-pilot");
 
 const { mountCommercialDriver } = require("./commercial-driver");
@@ -48,6 +49,7 @@ mountCommercialDriver(app, supabase);
 mountCentral(app, supabase);
 const onboarding=mountDriverOnboarding(app,supabase);
 const mp=createMpService(supabase);mp.mount(app);
+const passenger=mountPassengerPlaces(app,supabase);
 
 const clientReady = () => Boolean(supabase && config.verifyToken && config.appSecret && config.phoneNumberId && config.accessToken);
 
@@ -62,6 +64,7 @@ app.get("/healthz", (_req, res) => res.status(200).json({
   integrationReady: canReceive(),
   quoteMode: "primeira-classe-confirmed-pins", addressSuggestions:"local-2026-12", addressPinFallback:true, cnefeAddressIndex:true, destinationInput:"address-or-place", routingRetry:true, publicRouteProbe,
   commercialRidesEnabled: canReceive() && process.env.NAVE_COMMERCIAL_DISPATCH === "true",
+  passengerPwaConfigured:passenger.configured(),passengerRoutesConfigured:passenger.routesConfigured(),
   naturalAiConfigured:liveAiIntakeConfigured(process.env),
   aiPilotConfigured: aiPilotConfigured(process.env),
   googleRoutesLookupConfigured:googleRouteConfigured(process.env),

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#08111f"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>NAVE | Passageiro</title><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png"><link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
+</head><body>
+<header class="top"><a href="/passageiro/" aria-label="NAVE, página inicial" class="wordmark"><span class="lightning">ϟ</span> NAVE<span class="subbrand">MOBILIDADE</span></a><button id="install" class="install" type="button">Instalar app</button></header>
+<main>
+<section class="hero">
+<div class="eyebrow"><span class="dot"></span> PRIMEIRA CLASSE</div>
+<h1>Para onde<br>vamos hoje?</h1>
+<p>Planeje sua próxima viagem.</p>
+</section>
+<section class="planner" aria-label="Planejar viagem">
+<div class="section-title"><span>Seu itinerário</span><span class="badge">Toledo e região</span></div>
+<div class="fields">
+<div class="timeline" aria-hidden="true"><span></span><i></i><b></b></div>
+<div class="field" data-field="pickup">
+<label for="pickup">De onde você sai?</label>
+<div class="input-line"><input id="pickup" type="search" role="combobox" aria-autocomplete="list" aria-controls="pickup-options" aria-expanded="false" autocomplete="off" autocapitalize="sentences" spellcheck="false" maxlength="100" placeholder="Rua, número ou local"><button class="clear" data-clear="pickup" type="button" aria-label="Limpar embarque" hidden>×</button></div>
+<div id="pickup-options" role="listbox" class="options" aria-label="Sugestões de embarque" hidden></div><div class="field-status" id="pickup-status" role="status" aria-live="polite"></div>
+<div class="credit" translate="no">Google Maps</div>
+</div>
+<div class="field" data-field="destination">
+<label for="destination">Para onde você vai?</label>
+<div class="input-line"><input id="destination" type="search" role="combobox" aria-autocomplete="list" aria-controls="destination-options" aria-expanded="false" autocomplete="off" autocapitalize="sentences" spellcheck="false" maxlength="100" placeholder="Digite o destino"><button class="clear" data-clear="destination" type="button" aria-label="Limpar destino" hidden>×</button></div>
+<div id="destination-options" role="listbox" class="options" aria-label="Sugestões de destino" hidden></div><div class="field-status" id="destination-status" role="status" aria-live="polite"></div>
+<div class="credit" translate="no">Google Maps</div>
+</div>
+</div>
+<button id="quote" type="button" class="primary" disabled>Consultar valor <span aria-hidden="true">→</span></button>
+<p class="hint" id="hint">Selecione os dois endereços nas sugestões.</p>
+<div id="notice" role="status" aria-live="polite"></div>
+</section>
+<section id="result" class="result" aria-label="Resumo da viagem" hidden>
+<div class="result-top"><span>PRIMEIRA CLASSE</span><span translate="no">Google Maps</span></div>
+<div class="price" id="price"></div><p id="metrics"></p>
+<p class="operational">Por enquanto, você pode consultar o valor da viagem. A solicitação de corridas será liberada quando a operação estiver disponível.</p>
+</section>
+<section id="install-guide" class="guide" hidden aria-live="polite"><h2>Leve a NAVE com você</h2><p id="install-instructions"></p><button id="close-guide" type="button">Entendi</button></section>
+<div class="support"><h2>A sua Nave chegou.</h2><p>Mobilidade elétrica, pensada para você.</p></div>
+</main>
+<footer><a href="/privacidade.html">Privacidade da NAVE</a><span>·</span><a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Privacidade Google</a><span>·</span><a href="https://maps.google.com/help/terms_maps/" target="_blank" rel="noopener noreferrer">Termos do Google Maps</a><p>As palavras digitadas para encontrar endereços são enviadas ao Google Maps. Não guardamos o conteúdo da busca nem exigimos login para consultar o valor.</p></footer>
+</body></html>
