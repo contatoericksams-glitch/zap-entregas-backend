@@ -7,6 +7,7 @@ const {fromRow, confirmationCard, pointCommand} = require("./point-confirmation"
 const { catalog } = require("./local-address");
 const { publicPlaceSearch, addressQuery, publicQuery, reverseGeocode, googlePlaceDetails } = require("./public-place-search");
 const {intakeText,publicNameAllowed,recoveryAddress,composeDistrict}=require("./live-address-intake");
+const {createLiveAiIntake}=require("./live-ai-intake");
 const {createGoogleRouteClient,googleRouteConfigured}=require("./google-route");
 const { createHash } = require("node:crypto");
 const locks = new Map();
@@ -23,6 +24,27 @@ function independentlyMapped(hit, number){
     if(r.kind==="point"&&r.point?.specific!==false&&(!exactNumber||simple(r.point?.num)===simple(exactNumber))&&(!hit.city||simple(r.point?.city||"").split(",").map(x=>x.trim()).includes(simple(hit.city))))return r.point;
   }
   return null;
+}
+function humanize(reply){
+  const revise=text=>text.replace(/Digite \*?REINICIAR\*? para conferir o embarque e o destino\./gi,"Podemos conferir os dois endereços novamente.")
+    .replace(/Digite REINICIAR para conferir os locais\./gi,"Me diga qual endereço devemos conferir.")
+    .replace(/ou REINICIAR para começar de novo/gi,"ou me diga o endereço correto")
+    .replace(/(?:Envie|Mande) \*?COTAR\*? para (?:recomeçar|calcular outra|consultar o preço)\./gi,"Quer consultar uma nova viagem?")
+    .replace(/Envie \*?1\*? para começar novamente\./gi,"Pra onde você vai?")
+    .replace(/Envie outro pino, o nome do lugar ou o endereço\./gi,"Qual é o endereço correto? Pode me dizer o nome do lugar.")
+    .replace(/Digite um endereço ou envie o pino primeiro\./gi,"Qual é o endereço?")
+    .replace(/envie um pino\./gi,"me diga um endereço ou referência.")
+    .replace(/envie o pino pelo WhatsApp\./gi,"me diga um endereço ou referência.")
+    .replace(/Agora só falta o pino\. Toque em 📎 Localização e compartilhe sua localização\./gi,"Tem uma esquina ou comércio perto? Se preferir, pode compartilhar sua localização.")
+    .replace(/Toque em 📎 Localização e compartilhe sua localização\./gi,"Qual ponto de referência fica perto? Se preferir, pode compartilhar sua localização.")
+    .replace(/Toque em 📎 Localização e envie o pino certo\./gi,"Qual é a rua ou referência mais próxima?")
+    .replace(/Envie outro pino pelo WhatsApp\./gi,"Pode me dizer o endereço ou referência?")
+    .replace(/ou mande o pino/gi,"ou compartilhe a localização se preferir")
+    .replace(/Pode compartilhar sua localização pelo WhatsApp ou digitar rua e número\./gi,"Pode me dizer o endereço ou nome do lugar. Se preferir, compartilhe sua localização.")
+    .replace(/Envie COTAR e escolha Pix ou cartão na confirmação\./gi,"Quer iniciar uma nova viagem e escolher como pagar?")
+    .replace(/\n\nSe precisar responder por texto: \*CONFIRMAR [A-Z0-9]+\* ou \*CORRIGIR [A-Z0-9]+\*\./gi,"")
+    .replace(/\n\nToque em uma opção ou escreva PEDIR PIX [0-9a-f-]+ \/ PEDIR CARTAO [0-9a-f-]+/gi,"\n\nEscolha uma das opções abaixo.");
+  return typeof reply==="string"?revise(reply):reply&&typeof reply.text==="string"?{...reply,text:revise(reply.text)}:reply;
 }
 const welcome = "Olá! ⚡ NAVE Primeira Classe. Envie *COTAR* para consultar o preço. A cotação não reserva uma corrida. Digite *PARAR* para não receber comunicados.";
 
@@ -73,7 +95,11 @@ function retryableRoutingError(error) {
   return error?.name==="TimeoutError" || error?.name==="AbortError" ||
     error instanceof TypeError || [408,429,500,502,503,504].includes(error?.routingStatus);
 }
-function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRoute, warm=warmRouting,paymentReady=()=>false,googleEnv=process.env,googleFetch=globalThis.fetch}={}) {
+function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRoute, warm=warmRouting,paymentReady=()=>false,googleEnv=process.env,googleFetch=globalThis.fetch,aiEnv=process.env,aiFetch=globalThis.fetch}={}) {
+  const aiIntake=createLiveAiIntake({env:aiEnv,fetcher:aiFetch,reserveCall:async(max,bucket,perContact)=>{
+    const result=await supabase.rpc("nave_reserve_natural_ai_call",{p_day_cap:max,p_bucket:bucket,p_window_cap:perContact}).abortSignal(AbortSignal.timeout(1200));
+    return !result.error&&result.data===true;
+  }});
   const googleKey=googleEnv.NAVE_GOOGLE_PLACES_API_KEY;
   const googleEnabled=liveGoogleConfigured(googleEnv);
   const googleRoute=googleEnabled&&googleRouteConfigured(googleEnv)?createGoogleRouteClient({env:googleEnv,fetcher:googleFetch}):null;
@@ -110,14 +136,15 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
     }
     await updateState(contactId, "idle", null);
   }
-  async function start(contactId, state, deferredDestination) {
+  async function start(contactId, state, deferredDestination, deferredPickup) {
     if (state?.step && state.step !== "idle") await reset(contactId, state, "Reinício da cotação pelo passageiro");
     warm();
     const record = errorCheck(await supabase.from("nave_wa_ride_requests")
       .insert({ passenger_contact_id: contactId, status: "draft", quote_is_test_only: true,
-        ...(deferredDestination?{destination_label:deferredDestination}:{}), })
+        ...(deferredDestination?{destination_label:deferredDestination}:{}), ...(aiIntake?{destination_first:true,...(deferredPickup?{pickup_label:deferredPickup}:{})}:{}), })
       .select("id").single(), "create_quote_request");
-    await updateState(contactId, "awaiting_pickup", record.id);
+    await updateState(contactId, aiIntake?"awaiting_destination":"awaiting_pickup", record.id);
+    if(aiIntake)return "Oi, tudo bem? Claro! Pra onde você vai?";
     return "NAVE ⚡ Vamos consultar o preço da Primeira Classe.\n\n*1/3 — Embarque*\nEnvie sua *localização pelo WhatsApp* (clipe 📎 → Localização) ou digite o endereço ou o nome de um lugar.\n\nAtendimento com cotação na região de Toledo.\nDigite *CANCELAR* a qualquer momento.";
   }
   async function loadRequest(state, contactId) {
@@ -127,11 +154,12 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
     errorCheck(r, "get_request");
     return r.data;
   }
-  async function handle(contactId, message) {
+  async function handle(contactId, message, interpret=true) {
     const text = message.type === "text" ? clean(message.text?.body) : "";
     const cmd = simple(text);
-    const intake=intakeText(text);
-    const verbalControl=/^(?:sim|nao|confirmar|corrigir|confirmo|pode confirmar|esta certo|ta certo)[.!]*$/.test(cmd);
+    let intake=intakeText(text);
+    const affirmative=/^(?:sim|isso|certinho|exatamente|isso mesmo|sim isso|confirmar|confirmo|pode confirmar|esta certo|ta certo)[.!]*$/.test(cmd);
+    const verbalControl=affirmative||/^(?:nao|corrigir)[.!]*$/.test(cmd);
     const dispatchEnabled = process.env.NAVE_COMMERCIAL_DISPATCH === "true";
     const requestMatch = /^nave_book_(pix|card)_([0-9a-f-]{36})$/i.exec(message.interactive?.button_reply?.id||"") ||
       /^pedir (pix|cartao) ([0-9a-f-]{36})$/i.exec(cmd);
@@ -169,38 +197,53 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
     }
     if (cmd === "cancelar" || cmd === "menu" || cmd === "reiniciar") {
       await reset(contactId,state,"Consulta cancelada pelo passageiro");
-      return "Consulta encerrada. Nenhuma corrida foi solicitada. Para recomeçar, envie *COTAR*.";
+      return aiIntake?"Tudo bem, cancelei a consulta. Nenhuma corrida foi solicitada. Se precisar de outra viagem, é só me chamar.":"Consulta encerrada. Nenhuma corrida foi solicitada. Para recomeçar, envie *COTAR*.";
     }
-    if (cmd === "cotar" || ((!state || state.step === "idle") && (cmd === "1" || cmd === "corrida" || cmd.includes("quero uma corrida") || cmd === "solicitar corrida"))) {
+    if (!aiIntake&&(cmd === "cotar" || ((!state || state.step === "idle") && (cmd === "1" || cmd === "corrida" || cmd.includes("quero uma corrida") || cmd === "solicitar corrida")))) {
       if (!routeFor) return "NAVE ⚡ Não há cotação disponível no momento.";
       return start(contactId,state);
+    }
+    if(aiIntake&&interpret&&message.type==="text"&&!verbalControl){
+      const understood=await aiIntake({raw:text,contactId,stage:state?.step??"idle",known:intake,validateAddress:value=>Boolean(addressQuery(value)||publicQuery(value,publicNameAllowed(value)))});
+      if(understood)intake={...intake,...understood};
+    }
+    if(aiIntake&&(!state||state.step==="idle")&&(intake.greeting||/^(?:oi[,! ]+|ola[,! ]+)?(?:(?:eu )?(?:preciso de|quero|gostaria de|pode chamar) (?:uma )?corrida|corrida|cotar|sim|1)[.!]*$/.test(cmd))){
+      if(!routeFor)return "Olá! Estou por aqui. A consulta de viagens volta em instantes.";
+      await start(contactId,state);
+      return intake.tone==="direct"?"Claro! Pra onde você vai?":"Oi, tudo bem? Claro! Pra onde você vai?";
     }
     if((!state||state.step==="idle")&&(intake.pickup||intake.destination)){
       if(!routeFor)return "NAVE ⚡ Não há cotação disponível no momento.";
       const desired=intake.destination;
+      if(aiIntake){
+        const origin=intake.pickup;
+        const heldOrigin=origin&&(addressQuery(origin)||publicQuery(origin,publicNameAllowed(origin)))?deferredDestinationPrefix+statedAddress(origin):null;
+        await start(contactId,state,null,heldOrigin);
+        return desired?handle(contactId,{type:"text",text:{body:desired}},false):"Entendi de onde você sai. Pra onde você vai?";
+      }
       const held=desired&&(addressQuery(desired)||publicQuery(desired,publicNameAllowed(desired)))?
         deferredDestinationPrefix+statedAddress(desired):null;
       await start(contactId,state,held);
-      return intake.pickup?handle(contactId,{type:"text",text:{body:intake.pickup}}):"Claro! De onde você vai sair? "+locationRequest;
+      return intake.pickup?handle(contactId,{type:"text",text:{body:intake.pickup}},false):(intake.tone==="direct"?"De onde você vai sair? ":"Entendi aonde você quer ir! De onde você vai sair? ")+locationRequest;
     }
     if (state?.step === "awaiting_pickup" || state?.step === "awaiting_destination") {
       const req = await loadRequest(state, contactId);
       if (!req) {
         await updateState(contactId, "idle", null);
-        return "NAVE ⚡ Sua consulta expirou. Envie *1* para começar novamente.";
+        return aiIntake?"Essa conversa ficou antiga. Quer uma nova viagem?":"NAVE ⚡ Sua consulta expirou. Envie *1* para começar novamente.";
       }
-      if (state.step === "awaiting_destination" && !req.pickup_confirmed_at) {
+      if (state.step === "awaiting_destination" && !req.pickup_confirmed_at&&!req.destination_first) {
         errorCheck(await supabase.from("nave_wa_ride_requests").update({
           pickup_label:null,pickup_lat:null,pickup_lng:null,
           destination_label:null,destination_lat:null,destination_lng:null,...clearGoogle("pickup"),...clearGoogle("destination"),
           route_distance_m:null,route_duration_s:null,updated_at:new Date().toISOString(),
         }).eq("id",req.id).eq("status","draft"),"restart_unconfirmed_pickup");
         await updateState(contactId,"awaiting_pickup",req.id);
-        return "NAVE ⚡ Antes de cotar, precisamos confirmar o embarque. Envie o pino do embarque.";
+        return aiIntake?"Onde você vai sair? Pode me dizer o endereço.":"NAVE ⚡ Antes de cotar, precisamos confirmar o embarque. Envie o pino do embarque.";
       }
       const phase = state.step === "awaiting_pickup" ? "pickup" : "destination";
       const destination = phase === "destination";
-      const destDetails = "Digite o endereço do destino com rua, número e bairro ou cidade. Se for um comércio, informe o nome e a unidade ou um ponto de referência conhecido.";
+      const destDetails = aiIntake?"Pra onde você vai? Pode me dizer o nome do lugar ou o endereço.":"Digite o endereço do destino com rua, número e bairro ou cidade. Se for um comércio, informe o nome e a unidade ou um ponto de referência conhecido.";
       let previous = fromRow(req,phase);
       if(previous?.placeId){
         if(!googleRoute)return "A consulta deste endereço foi interrompida. Digite REINICIAR para conferir os locais.";
@@ -211,9 +254,9 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
       if(destination && message.type==="location") return destDetails;
       if(intake.greeting){
         if(previous)return confirmationCard(req,phase,previous);
-        return destination?"Olá! Seu embarque está confirmado. Pra onde você vai?":"Olá! Onde você está? "+locationRequest;
+        return aiIntake?(destination?"Olá! Pra onde você vai?":"Olá! De onde você vai sair? Pode me dizer o endereço ou nome do lugar."):(destination?"Olá! Seu embarque está confirmado. Pra onde você vai?":"Olá! Onde você está? "+locationRequest);
       }
-      if(!destination&&intake.destination){
+      if(!destination&&intake.destination&&!req.destination_first){
         const desired=intake.destination;
         if(addressQuery(desired)||publicQuery(desired,publicNameAllowed(desired))){
           errorCheck(await supabase.from("nave_wa_ride_requests").update({
@@ -221,10 +264,65 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
             destination_lat:null,destination_lng:null,destination_confirmed_at:null,...clearGoogle("destination"),
           }).eq("id",req.id).eq("status","draft"),"remember_unconfirmed_destination");
         }
-        if(intake.pickup)return handle(contactId,{type:"text",text:{body:intake.pickup}});
-        return "Entendi o destino. Antes, onde eu te pego? "+locationRequest;
+        if(intake.pickup)return handle(contactId,{type:"text",text:{body:intake.pickup}},false);
+        return (intake.tone==="direct"?"Onde posso te buscar? ":"Entendi! Onde posso te buscar? ")+locationRequest;
       }
-      const answer = pointCommand(message,req,phase,previous);
+      if(aiIntake&&destination&&intake.pickup&&!intake.destination&&!req.destination_first){
+        const corrected=intake.pickup;
+        if(addressQuery(corrected)||publicQuery(corrected,publicNameAllowed(corrected))){
+          errorCheck(await supabase.from("nave_wa_ride_requests").update({
+            pickup_label:null,pickup_lat:null,pickup_lng:null,pickup_confirmed_at:null,...clearGoogle("pickup"),
+            destination_label:null,destination_lat:null,destination_lng:null,destination_confirmed_at:null,...clearGoogle("destination"),
+            route_distance_m:null,route_duration_s:null,updated_at:new Date(Math.max(Date.now(),(Date.parse(req.updated_at)||0)+1)).toISOString(),
+          }).eq("id",req.id).eq("status","draft"),"correct_pickup");
+          await updateState(contactId,"awaiting_pickup",req.id);
+          return handle(contactId,{type:"text",text:{body:corrected}},false);
+        }
+      }
+      if(req.destination_first&&destination&&intake.pickup){
+        const origin=intake.pickup;
+        if(addressQuery(origin)||publicQuery(origin,publicNameAllowed(origin))){
+          errorCheck(await supabase.from("nave_wa_ride_requests").update({
+            pickup_label:deferredDestinationPrefix+statedAddress(origin),pickup_lat:null,pickup_lng:null,pickup_confirmed_at:null,...clearGoogle("pickup"),
+          }).eq("id",req.id).eq("status","draft"),"hold_pickup");
+        }
+        if(intake.destination)return handle(contactId,{type:"text",text:{body:intake.destination}},false);
+        return "Entendi de onde você sai. Pra onde você vai?";
+      }
+      if(req.destination_first&&!destination&&intake.destination){
+        const corrected=intake.destination;
+        if(addressQuery(corrected)||publicQuery(corrected,publicNameAllowed(corrected))){
+          errorCheck(await supabase.from("nave_wa_ride_requests").update({
+            destination_label:null,destination_lat:null,destination_lng:null,destination_confirmed_at:null,...clearGoogle("destination"),
+            pickup_label:null,pickup_lat:null,pickup_lng:null,pickup_confirmed_at:null,...clearGoogle("pickup"),
+            route_distance_m:null,route_duration_s:null,updated_at:new Date(Math.max(Date.now(),(Date.parse(req.updated_at)||0)+1)).toISOString(),
+          }).eq("id",req.id).eq("status","draft"),"correct_destination");
+          await updateState(contactId,"awaiting_destination",req.id);
+          return handle(contactId,{type:"text",text:{body:corrected}},false);
+        }
+      }
+      const explicitCorrection=aiIntake&&message.type==="text"&&text.match(/^(?:(?:desculpa|errei|na verdade|corrigindo)[, ]+)+(?:(?:é|e|fica)\s+)?(.+)$/iu);
+      const replacement=explicitCorrection?.[1]?.trim()??intake.correction;
+      if(replacement&&!(intake.pickup&&destination)&&
+          (addressQuery(replacement)||publicQuery(replacement,publicNameAllowed(replacement))||catalog.search(replacement).kind==="point")) {
+        // Invalidate the older unconfirmed card before searching for its replacement.
+        errorCheck(await supabase.from("nave_wa_ride_requests").update({
+          [phase+"_label"]:null,[phase+"_lat"]:null,[phase+"_lng"]:null,
+          [phase+"_confirmed_at"]:null,...clearGoogle(phase),route_distance_m:null,route_duration_s:null,
+          updated_at:new Date(Math.max(Date.now(),(Date.parse(req.updated_at)||0)+1)).toISOString(),
+        }).eq("id",req.id).eq("status","draft"),"replace_unconfirmed_address");
+        if(googleEnabled)errorCheck(await supabase.from("nave_wa_conversation_states").update({address_options:null,address_attempts:0}).eq("contact_id",contactId),"clear_address_options");
+        return handle(contactId,{type:"text",text:{body:replacement}},false);
+      }
+      let answer = pointCommand(message,req,phase,previous);
+      // An ordinary yes is valid only for the current pending point and a fresh
+      // inbound timestamp; delayed messages cannot approve an earlier revision.
+      if(aiIntake&&!answer&&affirmative&&message.type==="text"&&previous&&!state.address_options){
+        const stamp=Number(message.timestamp)*1000;
+        const revisionTime=Date.parse(req.updated_at);
+        const currentRevision=confirmationCard(req,phase,previous).buttons[0].id;
+        if(req.natural_card_revision===currentRevision&&Number.isFinite(stamp)&&Number.isFinite(revisionTime)&&stamp>=Math.ceil(revisionTime/1000)*1000&&Date.now()-stamp<5*60*1000&&stamp<=Date.now()+60000)answer="yes";
+      }
       if (answer === "stale") return "Este botão ou código não é do ponto atual. Use a confirmação mais recente.";
       if (answer === "no") {
         if(googleEnabled)errorCheck(await supabase.from("nave_wa_conversation_states").update({address_options:null}).eq("contact_id",contactId),"clear_address_options");
@@ -236,8 +334,9 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
         return destination ? destDetails : "Envie outro pino, o nome do lugar ou o endereço. Nenhuma tarifa foi calculada.";
       }
       if (answer !== "yes") {
+        if(aiIntake&&verbalControl&&previous)return "Tudo bem! Toque em Confirmar ou Corrigir na mensagem acima.";
         const waitingPin = previous===null && String(req[phase+"_label"]||"").startsWith(statedPrefix);
-        const requestPin = "Toque em 📎 Localização e compartilhe sua localização.";
+        const requestPin = aiIntake?"Qual ponto de referência fica perto? Se preferir, pode compartilhar sua localização.":"Toque em 📎 Localização e compartilhe sua localização.";
         async function rememberAndAskForPin(value) {
           const label=statedPrefix+statedAddress(value);
           errorCheck(await supabase.from("nave_wa_ride_requests").update({
@@ -245,7 +344,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
             route_distance_m:null,route_duration_s:null,...clearGoogle(phase),
             updated_at:new Date(Math.max(Date.now(),(Date.parse(req.updated_at)||0)+1)).toISOString(),
           }).eq("id",req.id).eq("status","draft"),"save_address_waiting_pin");
-          return "Anotei o endereço, mas não confirmei o número no mapa. "+requestPin+" Não precisa digitar o endereço de novo. Nenhuma tarifa foi calculada.";
+          return aiIntake?"Anotei seu endereço. "+requestPin:"Anotei o endereço, mas não confirmei o número no mapa. "+requestPin+" Não precisa digitar o endereço de novo. Nenhuma tarifa foi calculada.";
         }
         const button=message.interactive?.button_reply?.id;
         const selection=(typeof button==="string"?button:text).match(/^(?:nave_lugar_|lugar +)([0-9a-f]{14})[_ ](\d{1,5})$/i);
@@ -349,7 +448,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
             else return rememberAndAskForPin(label);
           } else if (/^\d{1,6}[a-z]?$/.test(cmd)) {
             if(destination) return destDetails;
-            return waitingPin ? "Já anotei o endereço completo. Agora só falta o pino. "+requestPin
+            return waitingPin ? (aiIntake?"Já anotei o endereço. ":"Já anotei o endereço completo. Agora só falta o pino. ")+requestPin
               : "Só o número não identifica o local. Envie rua e número juntos, ou mande o pino.";
           }
           const result=point?{kind:"point",point}:catalog.search(intake.value);
@@ -377,7 +476,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
         }
         if (!point || (!point.placeId&&!insideTestArea(point.lat,point.lng))) {
           if(destination) return "Não consegui localizar o destino. "+destDetails+" Nenhuma tarifa foi calculada.";
-          return "Não consegui identificar um ponto único e seguro. Toque em 📎 Localização e envie o pino certo. Nenhuma tarifa foi calculada.";
+          return aiIntake?"Qual é o bairro ou um lugar conhecido perto do embarque?":"Não consegui identificar um ponto único e seguro. Toque em 📎 Localização e envie o pino certo. Nenhuma tarifa foi calculada.";
         }
         if(googleEnabled&&addressState)errorCheck(await supabase.from("nave_wa_conversation_states").update({address_options:null}).eq("contact_id",contactId),"clear_address_options");
         const saved=errorCheck(await supabase.from("nave_wa_ride_requests").update({
@@ -387,9 +486,28 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
           updated_at:new Date(Math.max(Date.now(),(Date.parse(req.updated_at)||0)+1)).toISOString(),
         }).eq("id",req.id).eq("status","draft").select("id,updated_at").single(),"save_pending_point");
         const card=confirmationCard(saved,phase,googleLabel?{...point,label:googleLabel,source:null}:point);
+        if(aiIntake){
+          errorCheck(await supabase.from("nave_wa_ride_requests").update({natural_card_revision:card.buttons[0].id})
+            .eq("id",req.id).eq("status","draft").eq("updated_at",saved.updated_at),"bind_natural_confirmation");
+        }
+        if(aiIntake)card.text=card.text.replace("📍 Confirme o "+(destination?"destino":"embarque")+":",
+          intake.tone==="patient"?"Vamos conferir o endereço com calma:":intake.tone==="direct"?"É neste endereço que "+(destination?"vamos chegar":"vou te buscar")+"?":"Encontrei este endereço. É aqui?");
+
         return googleLabel?{...card,text:card.text+googleCredit}:card;
       }
-      if (phase === "pickup") {
+      if(phase==="destination"&&req.destination_first&&!req.pickup_confirmed_at){
+        errorCheck(await supabase.from("nave_wa_ride_requests").update({
+          destination_confirmed_at:new Date().toISOString(),...(previous?.placeId?{destination_google_confirmed_id:previous.placeId}:{}),updated_at:new Date().toISOString(),
+        }).eq("id",req.id).eq("status","draft"),"confirm_destination_first");
+        await updateState(contactId,"awaiting_pickup",req.id);
+        const held=String(req.pickup_label??"");
+        if(held.startsWith(deferredDestinationPrefix)){
+          const hint=held.slice(deferredDestinationPrefix.length);
+          if(addressQuery(hint)||publicQuery(hint,publicNameAllowed(hint)))return handle(contactId,{type:"text",text:{body:hint}},false);
+        }
+        return "Perfeito! E de onde você vai sair?";
+      }
+      if (phase === "pickup"&&!req.destination_confirmed_at) {
         errorCheck(await supabase.from("nave_wa_ride_requests").update({
           pickup_confirmed_at:new Date().toISOString(),...(previous?.placeId?{pickup_google_confirmed_id:previous.placeId}:{}),updated_at:new Date().toISOString(),
         }).eq("id",req.id).eq("status","draft"),"confirm_pickup");
@@ -398,14 +516,25 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
         const held=String(req.destination_label??"");
         if(held.startsWith(deferredDestinationPrefix)&&req.destination_lat==null&&req.destination_lng==null){
           const hint=held.slice(deferredDestinationPrefix.length);
-          if(addressQuery(hint)||publicQuery(hint,publicNameAllowed(hint)))return handle(contactId,{type:"text",text:{body:hint}});
+          if(addressQuery(hint)||publicQuery(hint,publicNameAllowed(hint)))return handle(contactId,{type:"text",text:{body:hint}},false);
         }
-        return "✅ Embarque confirmado. Agora digite o endereço ou o nome do destino.";
+        return aiIntake?"Perfeito, embarque confirmado! Pra onde vamos?":"✅ Embarque confirmado. Agora digite o endereço ou o nome do destino.";
       }
-      let pickup=fromRow(req,"pickup");const point=previous;
+      const destinationFirst=phase==="pickup"&&req.destination_first===true;
+      if(phase==="pickup"&&!destinationFirst)return "Pra onde você vai?";
+      let pickup=destinationFirst?previous:fromRow(req,"pickup");let point=destinationFirst?fromRow(req,"destination"):previous;
+      if(destinationFirst){
+        if(!req.destination_confirmed_at||!point)return "Pra onde você vai?";
+        if(point.placeId){
+          if(req.destination_google_confirmed_id!==point.placeId||!googleRoute)return "Precisamos conferir novamente o destino.";
+          const detail=await fullGooglePoint(point.placeId);
+          if(!detail)return "Pode me informar o destino novamente?";
+          point={...point,label:detail.label};
+        }
+      }
       const usesGoogle=Boolean(pickup?.placeId||point?.placeId);
       if(pickup?.placeId){
-        if(req.pickup_google_confirmed_id!==pickup.placeId||!googleRoute)return "Ainda precisamos confirmar o embarque. Digite REINICIAR para conferir os locais.";
+        if((!destinationFirst&&req.pickup_google_confirmed_id!==pickup.placeId)||!googleRoute)return "Ainda precisamos confirmar o embarque. Digite REINICIAR para conferir os locais.";
         const detail=await fullGooglePoint(pickup.placeId);
         if(!detail)return "Não consegui reconfirmar o embarque no mapa. Nenhum valor foi calculado.";
         pickup={...pickup,label:detail.label};
@@ -428,14 +557,14 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
         const status=Number.isInteger(error?.routingStatus)?error.routingStatus:null;
         const temporary=retryableRoutingError(error);
         console.warn("NAVE routing quote deferred",status??(temporary?"temporary":"invalid_result"));
-        const card=confirmationCard(req,phase,point);
+        const card=confirmationCard(req,phase,previous);
         const code=card.buttons[0].id.slice("nave_point_yes_".length).slice(0,10).toUpperCase();
         const correct=card.buttons[1];
         if(status===422) return {...card,location:null,
-          text:"Seu embarque está salvo. Confira o endereço do destino ou diga o nome de uma entrada próxima. Toque em *Corrigir* ou escreva *CORRIGIR "+code+"*. Nenhuma tarifa foi calculada.",
+          text:aiIntake?"Os endereços estão salvos. Qual é a entrada ou referência mais próxima? Toque em Corrigir para alterar.":"Seu embarque está salvo. Confira o endereço do destino ou diga o nome de uma entrada próxima. Toque em *Corrigir* ou escreva *CORRIGIR "+code+"*. Nenhuma tarifa foi calculada.",
           buttons:[correct]};
         return {...card,location:null,
-          text:"Seus endereços estão salvos. Toque em *Tentar novamente* pra consultar o valor, sem preencher tudo de novo. Se preferir, escreva *CONFIRMAR "+code+"*.",
+          text:aiIntake?"Seus endereços estão salvos. Toque em Tentar novamente, sem preencher tudo de novo.":"Seus endereços estão salvos. Toque em *Tentar novamente* pra consultar o valor, sem preencher tudo de novo. Se preferir, escreva *CONFIRMAR "+code+"*.",
           buttons:[{...card.buttons[0],title:"Tentar novamente"},correct]};
       }
       if(route.distance>maxPilotRouteMeters){
@@ -445,9 +574,9 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
       // Only a fresh, explicitly confirmed quote can become a commercial ride.
       const commercial = !usesGoogle && dispatchEnabled && process.env.NAVE_COMMERCIAL_DRIVER_ACCEPTANCE === "true" && paymentReady();
       errorCheck(await supabase.from("nave_wa_ride_requests").update({
-        destination_confirmed_at:new Date().toISOString(),
+        [phase+"_confirmed_at"]:new Date().toISOString(),
         route_distance_m:usesGoogle?null:route.distance,route_duration_s:usesGoogle?null:route.duration,
-        ...(usesGoogle?{destination_google_confirmed_id:point.placeId??null,google_quote_until:new Date(Date.now()+10*60*1000).toISOString(),commercial_quote_until:null}:{}),
+        ...(usesGoogle?{[phase+"_google_confirmed_id"]:previous.placeId??null,google_quote_until:new Date(Date.now()+10*60*1000).toISOString(),commercial_quote_until:null}:{}),
         fare_quote_cents:cents,quote_is_test_only:true,
         ...(commercial?{commercial_quote_until:new Date(Date.now()+10*60*1000).toISOString()}:{}),
         updated_at:new Date().toISOString(),
@@ -469,10 +598,10 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
     }
     if (state?.step === "awaiting_category") {
       await reset(contactId,state,"Consulta antiga encerrada após atualização");
-      return "Esta consulta expirou. Envie *COTAR* para recomeçar.";
+      return aiIntake?"Essa conversa ficou antiga. Quer uma nova viagem?":"Esta consulta expirou. Envie *COTAR* para recomeçar.";
     }
-    if (message.type === "location") return "NAVE ⚡ Para consultar o preço, envie *COTAR*.";
-    return welcome;
+    if (message.type === "location") return aiIntake?"Quer consultar uma viagem?":"NAVE ⚡ Para consultar o preço, envie *COTAR*.";
+    return aiIntake?"Olá! Quer consultar uma viagem?":welcome;
   }
 
   return function handleOne(contactId, message) {
@@ -481,7 +610,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
     const task = previous.catch(()=>{}).then(() => handle(contactId,message));
     locks.set(contactId,task);
     task.finally(() => { if(locks.get(contactId)===task)locks.delete(contactId); }).catch(()=>{});
-    return task;
+    return aiIntake?task.then(humanize):task;
   };
 }
 async function probePublicRoute() {
