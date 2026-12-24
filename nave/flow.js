@@ -7,12 +7,24 @@ const {fromRow, confirmationCard, pointCommand} = require("./point-confirmation"
 const { catalog } = require("./local-address");
 const { publicPlaceSearch, addressQuery, publicQuery, reverseGeocode, googlePlaceDetails } = require("./public-place-search");
 const {intakeText,publicNameAllowed,recoveryAddress,composeDistrict}=require("./live-address-intake");
-const {createLiveAiIntake}=require("./live-ai-intake");
+const {createLiveAiIntake,greetingKind,smallTalk}=require("./live-ai-intake");
 const {createGoogleRouteClient,googleRouteConfigured}=require("./google-route");
 const { createHash } = require("node:crypto");
 const locks = new Map();
 const googleCredit="\nFonte: Google Maps";
 function liveGoogleConfigured(env=process.env){return Boolean(env.NAVE_GOOGLE_PLACES_API_KEY&&env.NAVE_GOOGLE_LIVE_LOOKUP==="true");}
+function friendlyClarification(reply,fallback){if(reply){console.info("NAVE generated clarification rendered");return reply;}return fallback;}
+function friendlyPrompt(raw,field,reply){
+  if(reply){console.info("NAVE generated dialogue rendered");return reply;}
+  const greeting=greetingKind(raw);
+  const hello=greeting?greeting[0].toUpperCase()+greeting.slice(1)+"! ":"";
+  const acknowledgment=/\b(?:pressa|atrasad[oa])\b/i.test(raw)?"Entendo, vamos por partes. ":
+    /\b(?:obrigad[oa]|valeu)\b/i.test(raw)?"Imagina, estou aqui para ajudar! ":
+    /\btudo bem\b/i.test(raw)?"Tudo bem por aqui, espero que esteja tudo bem com você também! ":
+    "Que bom falar com você! ";
+  const questions={destination:"Me conta, pra onde você precisa ir?",pickup:"E de onde você vai sair?",confirmation:"O endereço que mostrei está certinho?"};
+  return (hello||"Oi! ")+acknowledgment+questions[field];
+}
 const locationRequest="Pode compartilhar sua localização pelo WhatsApp ou digitar rua e número.";
 function independentlyMapped(hit, number){
   const canonical=[hit.route,hit.number,hit.district,hit.city].filter(Boolean).join(", ");
@@ -203,14 +215,17 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
       if (!routeFor) return "NAVE ⚡ Não há cotação disponível no momento.";
       return start(contactId,state);
     }
+    let reqForAi;
     if(aiIntake&&interpret&&message.type==="text"&&!verbalControl){
-      const understood=await aiIntake({raw:text,contactId,stage:state?.step??"idle",known:intake,validateAddress:value=>Boolean(addressQuery(value)||publicQuery(value,publicNameAllowed(value)))});
+      if(state?.step==="awaiting_pickup"||state?.step==="awaiting_destination")reqForAi=await loadRequest(state,contactId);
+      const pending=!!(reqForAi&&fromRow(reqForAi,state.step==="awaiting_pickup"?"pickup":"destination"));
+      const understood=await aiIntake({raw:text,contactId,stage:state?.step??"idle",known:intake,pending,validateAddress:value=>Boolean(addressQuery(value)||publicQuery(value,publicNameAllowed(value)))});
       if(understood)intake={...intake,...understood};
     }
     if(aiIntake&&(!state||state.step==="idle")&&(intake.greeting||/^(?:oi[,! ]+|ola[,! ]+)?(?:(?:eu )?(?:preciso de|quero|gostaria de|pode chamar) (?:uma )?corrida|corrida|cotar|sim|1)[.!]*$/.test(cmd))){
       if(!routeFor)return "Olá! Estou por aqui. A consulta de viagens volta em instantes.";
       await start(contactId,state);
-      return intake.tone==="direct"?"Claro! Pra onde você vai?":"Oi, tudo bem? Claro! Pra onde você vai?";
+      return friendlyPrompt(text,"destination",intake.reply);
     }
     if((!state||state.step==="idle")&&(intake.pickup||intake.destination)){
       if(!routeFor)return "NAVE ⚡ Não há cotação disponível no momento.";
@@ -227,7 +242,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
       return intake.pickup?handle(contactId,{type:"text",text:{body:intake.pickup}},false):(intake.tone==="direct"?"De onde você vai sair? ":"Entendi aonde você quer ir! De onde você vai sair? ")+locationRequest;
     }
     if (state?.step === "awaiting_pickup" || state?.step === "awaiting_destination") {
-      const req = await loadRequest(state, contactId);
+      const req = reqForAi??await loadRequest(state, contactId);
       if (!req) {
         await updateState(contactId, "idle", null);
         return aiIntake?"Essa conversa ficou antiga. Quer uma nova viagem?":"NAVE ⚡ Sua consulta expirou. Envie *1* para começar novamente.";
@@ -245,6 +260,9 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
       const destination = phase === "destination";
       const destDetails = aiIntake?"Pra onde você vai? Pode me dizer o nome do lugar ou o endereço.":"Digite o endereço do destino com rua, número e bairro ou cidade. Se for um comércio, informe o nome e a unidade ou um ponto de referência conhecido.";
       let previous = fromRow(req,phase);
+      if(aiIntake&&(intake.greeting||smallTalk(text))){
+        return friendlyPrompt(text,previous?"confirmation":destination?"destination":"pickup",intake.reply);
+      }
       if(previous?.placeId){
         if(!googleRoute)return "A consulta deste endereço foi interrompida. Digite REINICIAR para conferir os locais.";
         const detail=await fullGooglePoint(previous.placeId);
@@ -422,7 +440,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
             }
             const local=catalog.search(hint);
             if(local.kind==="point"&&local.point?.specific!==false)point=local.point;
-            else return attempts>1?fallback:destination?"Qual é o bairro ou o nome de um lugar perto do destino?":"Qual é o bairro ou um lugar conhecido perto de onde você está?";
+            else return aiIntake?friendlyClarification(intake.clarification,"Vamos encontrar esse lugar juntos. Qual é o bairro ou um ponto de referência perto dele?"):(attempts>1?fallback:destination?"Qual é o bairro ou o nome de um lugar perto do destino?":"Qual é o bairro ou um lugar conhecido perto de onde você está?");
           }
         }
         if(point) {
@@ -475,8 +493,8 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
           try { point=await resolve(message);if(point&&waitingPin)point={...point,label:req[phase+"_label"]}; } catch (_) { return destination ? "Não consegui encontrar o destino. "+destDetails : "Não consegui verificar o ponto agora. Envie outro pino pelo WhatsApp."; }
         }
         if (!point || (!point.placeId&&!insideTestArea(point.lat,point.lng))) {
-          if(destination) return "Não consegui localizar o destino. "+destDetails+" Nenhuma tarifa foi calculada.";
-          return aiIntake?"Qual é o bairro ou um lugar conhecido perto do embarque?":"Não consegui identificar um ponto único e seguro. Toque em 📎 Localização e envie o pino certo. Nenhuma tarifa foi calculada.";
+          if(destination) return aiIntake?friendlyClarification(intake.clarification,"Vamos encontrar esse lugar juntos. Você sabe algum ponto de referência perto dele?"):"Não consegui localizar o destino. "+destDetails+" Nenhuma tarifa foi calculada.";
+          return aiIntake?friendlyClarification(intake.clarification,"Vamos achar um lugar fácil de encontrar. Qual é o bairro ou algum ponto de referência perto de você?"):"Não consegui identificar um ponto único e seguro. Toque em 📎 Localização e envie o pino certo. Nenhuma tarifa foi calculada.";
         }
         if(googleEnabled&&addressState)errorCheck(await supabase.from("nave_wa_conversation_states").update({address_options:null}).eq("contact_id",contactId),"clear_address_options");
         const saved=errorCheck(await supabase.from("nave_wa_ride_requests").update({
@@ -601,7 +619,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
       return aiIntake?"Essa conversa ficou antiga. Quer uma nova viagem?":"Esta consulta expirou. Envie *COTAR* para recomeçar.";
     }
     if (message.type === "location") return aiIntake?"Quer consultar uma viagem?":"NAVE ⚡ Para consultar o preço, envie *COTAR*.";
-    return aiIntake?"Olá! Quer consultar uma viagem?":welcome;
+    return aiIntake?(smallTalk(text)?friendlyPrompt(text,"destination",intake.reply):"Oi! Estou por aqui para ajudar. Quer que eu te ajude com uma viagem?"):welcome;
   }
 
   return function handleOne(contactId, message) {
