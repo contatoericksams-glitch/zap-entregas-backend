@@ -2,7 +2,7 @@
 (() => {
  const $=id=>document.getElementById(id);
  const notice=$("notice"),hint=$("hint"),quote=$("quote"),result=$("result");
- const data={pickup:null,destination:null};let session=null,sessionPromise=null,quoteRun=0,routeReady=false,currentQuote=null,authenticated=false;
+ const data={pickup:null,destination:null};let session=null,sessionPromise=null,quoteRun=0,routeReady=false,currentQuote=null,authenticated=false,cardProof=null,activeQuote=null;
  const msg={entrada:"Digite pelo menos três letras ou um endereço válido.",limite:"Limite de consultas atingido. Tente novamente em alguns instantes.",busca:"A busca está temporariamente indisponível. Tente novamente.",fora_area:"Escolha um endereço em Toledo, Ouro Verde do Oeste ou Novo Sobradinho.",sessao:"Sua sessão terminou. Escolha novamente os dois endereços.",indisponivel:"A consulta de endereços ainda não está disponível. Tente mais tarde.",confirme:"Confirme dois endereços diferentes.",rota:"O valor está indisponível agora. Seus endereços continuam selecionados.",aguarde:"Aguarde um instante e tente novamente.",desatualizado:"As sugestões foram atualizadas. Tente novamente."};
  function friendly(error){return msg[error?.code]||"Não foi possível concluir agora. Confira sua conexão e tente novamente.";}
  async function post(path,body,signal){
@@ -15,7 +15,7 @@
   quote.disabled=!(data.pickup?.revision&&data.destination?.revision)||!routeReady;
   hint.textContent=!routeReady&&session?"A consulta de valor ainda não está disponível.":data.pickup?.revision&&data.destination?.revision?"Confira os locais e consulte o valor.":"Selecione os dois endereços nas sugestões.";
  }
- function clearResult(){quoteRun++;currentQuote=null;result.hidden=true;$("account-box").hidden=true;updateQuote();}
+ function clearResult(){quoteRun++;if(!activeQuote)currentQuote=null;result.hidden=true;$("account-box").hidden=true;updateQuote();}
  function invalidateSession(){
   session=null;routeReady=false;authenticated=false;$("account-send").hidden=false;$("account-email").hidden=false;$("account-code-box").hidden=true;for(const field of Object.values(data)){if(!field)continue;field.revision=null;field.selectedId=null;field.reset=true;field.status.textContent="Escolha o endereço novamente.";field.status.className="field-status";}
   clearResult();
@@ -119,6 +119,7 @@
   try{const r=await post("account/bind",{session:await getSession(),quoteId:id});
    if(currentQuote!==id)return;
    $("account-status").textContent="E-mail confirmado. Consulta vinculada à sua conta, válida até "+new Date(r.expiresAt).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})+". Nenhuma corrida ou cobrança foi criada.";
+   $("ride-actions").hidden=!r.rideRequestAvailable;
    $("account-send").hidden=true;$("account-email").hidden=true;$("account-code-box").hidden=true;
   }catch{$("account-status").textContent="Esta consulta venceu ou não está disponível. Consulte o valor novamente.";}
  }
@@ -132,6 +133,56 @@
   const el=$("account-verify");el.disabled=true;
   try{await post("account/verify",{session:await getSession(),code:$("account-code").value.trim()});authenticated=true;$("account-code").value="";await bindCurrent();}
   catch{$("account-status").textContent="Código inválido ou expirado. Confira o código.";}
+  finally{el.disabled=false;}
+ });
+ function hideCard(){
+  cardProof=null;$("driver-identification").hidden=true;$("driver-photo").removeAttribute("src");$("driver-identity").textContent="";$("driver-ack").disabled=true;$("ride-checkout").hidden=true;$("checkout-link").replaceChildren();
+ }
+ async function requestRide(method){
+  if(!currentQuote||activeQuote)return;
+  $("ride-pix").disabled=true;$("ride-card-pay").disabled=true;
+  try{
+   const r=await post("account/request",{session:await getSession(),quoteId:currentQuote,method});
+   $("ride-state").textContent=r.status==="no_driver"?"Nenhum motorista disponível. Nenhuma cobrança foi criada.":r.status==="sent"||r.status==="already"?"Procurando motorista disponível…":"Não foi possível solicitar esta corrida agora.";
+   $("ride-live").hidden=false;
+   if(["sent","already"].includes(r.status)){activeQuote=currentQuote;$("ride-actions").hidden=true;$("pickup").disabled=true;$("destination").disabled=true;for(const b of document.querySelectorAll("[data-clear]"))b.disabled=true;await refreshRide();}
+  }catch{$("account-status").textContent="A solicitação ainda não está disponível. Nenhuma cobrança foi criada.";}
+  finally{$("ride-pix").disabled=false;$("ride-card-pay").disabled=false;}
+ }
+ async function refreshRide(){
+  if(!activeQuote)return;
+  try{
+   const result=await post("account/status",{session:await getSession(),quoteId:activeQuote});
+   const labels={dispatching:"Procurando motorista…",accepted:result.paymentConfirmed?"Pagamento confirmado. Aguarde sua Nave.":"Motorista aceitou. Confira os dados antes de pagar.",arriving:"A sua Nave chegou.",in_progress:"Viagem em andamento.",completed:"Viagem concluída.",expired:"O prazo terminou.",cancelled:"Corrida cancelada."};
+   $("ride-state").textContent=labels[result.status]||"Acompanhe a corrida.";
+   if(["expired","cancelled","completed"].includes(result.status)){hideCard();activeQuote=null;$("pickup").disabled=false;$("destination").disabled=false;for(const b of document.querySelectorAll("[data-clear]"))b.disabled=false;return;}
+   if(result.status==="accepted"&&!result.paymentConfirmed){
+     if(result.checkoutAvailable){$("ride-checkout").hidden=false;}
+     else if(!cardProof){
+      const card=await post("account/card",{session:await getSession(),quoteId:activeQuote});
+      if(!/^data:image\/jpeg;base64,[-+/=A-Za-z0-9]+$/.test(card.photo||""))throw Error("photo");
+      cardProof=card.proof;$("driver-identity").textContent=card.name+" · "+card.vehicle+" · "+card.plate;
+      $("driver-ack").disabled=true;$("driver-identification").hidden=false;
+      $("driver-photo").onload=()=>{$("driver-ack").disabled=false;};$("driver-photo").onerror=()=>{hideCard();};
+      $("driver-photo").src=card.photo;
+     }
+   }else if(result.paymentConfirmed){$("ride-checkout").hidden=true;$("checkout-link").replaceChildren();}
+  }catch{$("ride-state").textContent="Ainda não foi possível consultar a corrida. Atualize novamente.";}
+ }
+ $("ride-pix").addEventListener("click",()=>requestRide("PIX"));$("ride-card-pay").addEventListener("click",()=>requestRide("CARD"));
+ $("ride-refresh").addEventListener("click",refreshRide);
+ $("driver-ack").addEventListener("click",async()=>{
+  if(!activeQuote||!cardProof)return;
+  try{await post("account/ack",{session:await getSession(),quoteId:activeQuote,proof:cardProof});$("driver-ack").disabled=true;$("ride-checkout").hidden=false;}
+  catch{hideCard();$("ride-state").textContent="Atualize a identificação antes de continuar.";}
+ });
+ $("ride-checkout").addEventListener("click",async()=>{
+  if(!activeQuote)return;let el=$("ride-checkout");el.disabled=true;
+  try{
+   const r=await post("account/checkout",{session:await getSession(),quoteId:activeQuote});
+   const url=new URL(r.checkoutUrl);if(url.protocol!=="https:"||url.hostname!=="www.mercadopago.com.br"||url.pathname!=="/checkout/v1/redirect")throw Error("url");
+   const link=document.createElement("a");link.href=url.href;link.target="_blank";link.rel="noopener noreferrer";link.textContent="Abrir Mercado Pago para pagar";$("checkout-link").replaceChildren(link);
+  }catch{$("ride-state").textContent="Pagamento indisponível. Não faça Pix por fora do app. Atualize a corrida.";}
   finally{el.disabled=false;}
  });
  let installPrompt=null;

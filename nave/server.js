@@ -53,7 +53,7 @@ mountCommercialDriver(app, supabase);
 mountCentral(app, supabase);
 const onboarding=mountDriverOnboarding(app,supabase);
 const mp=createMpService(supabase);mp.mount(app);
-const passenger=mountPassengerPlaces(app,supabase,{clientFactory:createClient});
+const passenger=mountPassengerPlaces(app,supabase,{clientFactory:createClient,mp});
 
 const clientReady = () => Boolean(supabase && config.verifyToken && config.appSecret && config.phoneNumberId && config.accessToken);
 

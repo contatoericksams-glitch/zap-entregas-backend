@@ -116,7 +116,15 @@ function render() {
   availability.addEventListener("click",()=>setPresence(!online));
   if(model.dispatchEnabled) $("availability").replaceChildren(availability);
   else $("availability").textContent="O despacho ainda está desativado.";
+  $("web-photo-consent").hidden=!model.webConsentEnabled;
+  $("web-photo-consent-button").textContent=model.photoConsent?"Revogar identificação no app":"Autorizar identificação no app";
   $("ride-action").replaceChildren();
+  if(ride?.paymentConfirmed){
+    for(const [label,url] of [["Abrir embarque no Google Maps",ride.pickupNavigation],["Abrir destino no Google Maps",ride.destinationNavigation]]){
+      if(typeof url!=="string"||!url.startsWith("https://www.google.com/maps/dir/?"))continue;
+      const link=document.createElement("a");link.textContent=label;link.href=url;link.target="_blank";link.rel="noopener noreferrer";$("ride-action").append(link,document.createElement("br"));
+    }
+  }
   if (ride) {
     const next = ({accepted:"arriving",arriving:"in_progress",in_progress:"completed"})[ride.status];
     if(next) {
@@ -427,3 +435,8 @@ $("pin-login").addEventListener("submit",async e=>{
   }finally{$("pin-enter").disabled=false;}
 });
 
+
+$("web-photo-consent-button").addEventListener("click",async()=>{
+ if(!model?.webConsentEnabled)return;
+ try { await request("consentimento-foto-web",{consent:!model.photoConsent});await refresh(); }catch(e){failure(e);}
+});

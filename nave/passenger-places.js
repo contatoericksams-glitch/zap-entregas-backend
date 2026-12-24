@@ -36,8 +36,8 @@ function locality(d){
  if(!precise&&!route)return null;
  return {city,district,route,number,address,precise};
 }
-function mountPassengerPlaces(app,supabase,{env=process.env,fetcher=globalThis.fetch,now=Date.now,logger=console,clientFactory}={}){
- const account=createPassengerAccount({db:supabase,env,clientFactory,now});
+function mountPassengerPlaces(app,supabase,{env=process.env,fetcher=globalThis.fetch,now=Date.now,logger=console,clientFactory,mp}={}){
+ const account=createPassengerAccount({db:supabase,env,clientFactory,now,mp});
  const configured=passengerConfigured(env),secret=env.NAVE_PASSENGER_SESSION_SECRET||env.META_APP_SECRET||"";
  const sign=(s)=>createHmac("sha256",secret).update("nave-passenger-v1|"+s).digest("base64url");
  const token=(id,exp)=>id+"."+exp+"."+sign(id+"."+exp);
@@ -171,7 +171,7 @@ function mountPassengerPlaces(app,supabase,{env=process.env,fetcher=globalThis.f
   const s=enter(req,res);if(!s)return;
   if(!account.configured)return fail(res,503,"indisponivel");
   try{
-   const result=await account[action](s,action==="send"?req.body?.email:action==="verify"?req.body?.code:req.body?.quoteId);
+   const result=await account[action](s,action==="send"?req.body?.email:action==="verify"?req.body?.code:["requestRide","acknowledge"].includes(action)?req.body:req.body?.quoteId);
    if(result.error)return fail(res,result.error==="limite"?429:result.error==="autenticacao"?401:result.error==="nao_encontrado"?404:400,result.error);
    return res.json(result);
   }catch{logger.warn("NAVE passenger account unavailable");return fail(res,503,"indisponivel");}
@@ -180,6 +180,10 @@ function mountPassengerPlaces(app,supabase,{env=process.env,fetcher=globalThis.f
  app.post("/passageiro/api/account/verify",accountRoute("verify"));
  app.post("/passageiro/api/account/bind",accountRoute("bind"));
  app.post("/passageiro/api/account/status",accountRoute("status"));
+ app.post("/passageiro/api/account/request",accountRoute("requestRide"));
+ app.post("/passageiro/api/account/card",accountRoute("card"));
+ app.post("/passageiro/api/account/ack",accountRoute("acknowledge"));
+ app.post("/passageiro/api/account/checkout",accountRoute("checkout"));
  return {configured:()=>configured&&Boolean(supabase),routesConfigured:()=>Boolean(routeClient),accountConfigured:()=>account.configured};
 }
 module.exports={passengerConfigured,mountPassengerPlaces,locality,validInput};
