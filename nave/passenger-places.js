@@ -53,6 +53,9 @@ function mountPassengerPlaces(app,supabase,{env=process.env,fetcher=globalThis.f
  const routeClient=createGoogleRouteClient({env,fetcher,logger});
  const bounded=(v,fallback,min,max)=>Number.isInteger(Number(v))&&Number(v)>=min&&Number(v)<=max?Number(v):fallback;
  const dailyCap=bounded(env.NAVE_PASSENGER_GOOGLE_DAILY_CAP,300,10,5000);
+ // Per field: up to 200 autocomplete searches plus 20 place selections.
+ // Session budget accommodates both fields and normal quote/account operations.
+ const fieldAutocompleteCap=200,fieldDetailsCap=20,sessionRequestCap=480;
  const maxSessions=2000;
  const trim=()=>{for(const [id,s] of sessions)if(s.expires<=now())sessions.delete(id);for(const [id,p] of peers)if(p.until<=now())peers.delete(id);};
  function peer(req){
@@ -75,14 +78,14 @@ function mountPassengerPlaces(app,supabase,{env=process.env,fetcher=globalThis.f
   if(create)return {};
   const id=parseToken(req.body?.session);const s=id&&sessions.get(id);
   if(!s||s.expires<=now()){fail(res,401,"sessao");return null;}
-  if(poll&&s.authUser){if((s.pollRequests??0)>=120){fail(res,429,"limite");return null;}s.pollRequests=(s.pollRequests??0)+1;}else{if(s.requests>=50){fail(res,429,"limite");return null;}s.requests++;}
+  if(poll&&s.authUser){if((s.pollRequests??0)>=120){fail(res,429,"limite");return null;}s.pollRequests=(s.pollRequests??0)+1;}else{if(s.requests>=sessionRequestCap){fail(res,429,"limite_sessao");return null;}s.requests++;}
   return s;
  }
  const reserve=async()=>{
   try{const r=await supabase.rpc("nave_reserve_passenger_google_call",{p_cap:dailyCap}).abortSignal(AbortSignal.timeout(1500));return !r.error&&r.data===true;}
   catch{return false;}
  };
- const fieldState=()=>({googleToken:randomUUID(),sequence:-1,ids:new Set(),closed:false,verified:null,selecting:false,calls:0});
+ const fieldState=()=>({googleToken:randomUUID(),sequence:-1,ids:new Set(),closed:false,verified:null,selecting:false,calls:0,details:0});
  const headers=mask=>({"X-Goog-Api-Key":env.NAVE_GOOGLE_PLACES_API_KEY,"X-Goog-FieldMask":mask});
  app.get?.("/passageiro/api/config",(_req,res)=>{res.set("Cache-Control","no-store, private");return res.json({accountConfigured:account.configured});});
  app.post("/passageiro/api/session",(req,res)=>{
@@ -99,9 +102,9 @@ function mountPassengerPlaces(app,supabase,{env=process.env,fetcher=globalThis.f
   let f=s.fields[field];
   if(f.selecting)return fail(res,409,"aguarde");
   if(sequence<=f.sequence)return fail(res,409,"desatualizado");
-  if(reset===true||f.closed){const prior=f;f=fieldState();f.calls=prior.calls;s.fields[field]=f;}
+  if(reset===true||f.closed){const prior=f;f=fieldState();f.calls=prior.calls;f.details=prior.details;s.fields[field]=f;}
   f.sequence=sequence;f.ids=new Set();f.verified=null;s.quote=null;
-  if(f.calls>=18)return fail(res,429,"limite");f.calls++;
+  if(f.calls>=fieldAutocompleteCap)return fail(res,429,"limite_campo");f.calls++;
   if(!await reserve())return fail(res,429,"limite");
   try{
    const response=await fetcher("https://places.googleapis.com/v1/places:autocomplete",{
@@ -129,8 +132,8 @@ function mountPassengerPlaces(app,supabase,{env=process.env,fetcher=globalThis.f
   if(!fields.has(field)||!idPattern.test(id||"")||!Number.isInteger(sequence))return fail(res,400,"entrada");
   const f=s.fields[field];
   if(f.closed||f.selecting||f.sequence!==sequence||!f.ids.has(id))return fail(res,409,"desatualizado");
-  if(f.calls>=20)return fail(res,429,"limite");
-  f.calls++;f.selecting=true;f.closed=true;f.ids.clear();
+  if(f.details>=fieldDetailsCap)return fail(res,429,"limite_campo");
+  f.details++;f.selecting=true;f.closed=true;f.ids.clear();
   try{
    if(!await reserve())return fail(res,429,"limite");
    const url=new URL("https://places.googleapis.com/v1/places/"+encodeURIComponent(id));
