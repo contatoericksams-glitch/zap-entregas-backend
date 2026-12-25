@@ -1,5 +1,5 @@
 "use strict";
-const {createHash,randomBytes,scrypt,timingSafeEqual}=require("node:crypto");
+const {createHash,createHmac,randomBytes,scrypt,timingSafeEqual}=require("node:crypto");
 const {promisify}=require("node:util");
 const {createClient}=require("@supabase/supabase-js");
 const derive=promisify(scrypt);
@@ -7,6 +7,16 @@ const origin="https://nave-whatsapp-backend.onrender.com";
 const cookie="__Host-nave-driver-device";
 const tag=/^[\w-]{43}$/;
 const pinOK=pin=>typeof pin==="string"&&/^\d{4}$/.test(pin);
+function normalizeCpf(value){
+  if(typeof value!=="string"||!/^[0-9.\-\s]{11,18}$/.test(value))return null;
+  const n=value.replace(/\D/g,"");
+  if(n.length!==11||/^(\d)\1{10}$/.test(n))return null;
+  for(const size of [9,10]){
+    let total=0;for(let i=0;i<size;i++)total+=Number(n[i])*(size+1-i);
+    const digit=(total*10)%11;if((digit===10?0:digit)!==Number(n[size]))return null;
+  }
+  return n;
+}
 const digest=s=>createHash("sha256").update(s).digest("hex");
 const fresh=()=>randomBytes(32).toString("base64url");
 
@@ -24,7 +34,7 @@ function mountDriverPin(app,db,enabled,env) {
     };
   }
   app.get("/api/motorista/pin/config",(_req,res)=>{
-    res.set("Cache-Control","no-store");return res.json({enabled:active()});
+    res.set("Cache-Control","no-store");return res.json({enabled:active(),cpfRequired:active()});
   });
   app.post("/api/motorista/pin/ativar",handler(async(req,res)=>{
     const {invitation,pin}=req.body||{};
@@ -40,8 +50,8 @@ function mountDriverPin(app,db,enabled,env) {
     return res.json({activated:true});
   }));
   app.post("/api/motorista/pin/entrar",handler(async(req,res)=>{
-    const pin=req.body?.pin;
-    if(!pinOK(pin))return res.sendStatus(400);
+    const pin=req.body?.pin,cpf=normalizeCpf(req.body?.cpf);
+    if(!pinOK(pin)||!cpf)return res.sendStatus(400);
     const device=(req.get("cookie")||"").split(/;\s*/).find(x=>x.startsWith(cookie+"="))?.slice(cookie.length+1);
     if(!tag.test(device||""))return res.sendStatus(401);
     const deviceHash=digest(device);
@@ -49,8 +59,6 @@ function mountDriverPin(app,db,enabled,env) {
     if(state?.status==="locked")return res.sendStatus(423);
     if(state?.status!=="check")return res.sendStatus(401);
     if(!timingSafeEqual(await slow(pin,state.salt),Buffer.from(state.pin_hash,"hex")))return res.sendStatus(401);
-    const ok=read(await timed(db.rpc("nave_clear_pin_attempts",{p_device:deviceHash,p_version:state.version})));
-    if(!ok)return res.sendStatus(423);
 
     const [auth,profile]=await Promise.all([
       db.auth.admin.getUserById(state.driver_id),
@@ -61,6 +69,11 @@ function mountDriverPin(app,db,enabled,env) {
     const mode=p.status==="approved"&&p.ear_verified&&p.background_check_verified?"driver":
       ["pending","under_review","rejected"].includes(p.status)?"documents":null;
     if(!mode)return res.sendStatus(403);
+    // Domain-separated digest bound to the already authenticated driver.
+    // CPF is not an identity proof, nor a substitute for the device cookie.
+    const cpfDigest=createHmac("sha256",env.NAVE_PIN_PEPPER).update("nave-driver-cpf:v1:"+state.driver_id+":"+cpf).digest("hex");
+    const ok=read(await timed(db.rpc("nave_match_driver_cpf",{p_device:deviceHash,p_version:state.version,p_cpf_digest:cpfDigest})));
+    if(!ok)return res.sendStatus(401);
     const url=new URL(env.SUPABASE_URL),key=env.SUPABASE_PUBLISHABLE_KEY||env.SUPABASE_ANON_KEY;
     if(url.protocol!=="https:"||url.host!==env.NAVE_SUPABASE_AUTH_HOST||!key)return res.sendStatus(503);
     // Supabase issues a standard session to the verified owner; no link is emailed.
