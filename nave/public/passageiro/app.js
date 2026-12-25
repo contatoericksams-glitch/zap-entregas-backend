@@ -3,7 +3,7 @@
  const $=id=>document.getElementById(id);
  const notice=$("notice"),hint=$("hint"),quote=$("quote"),result=$("result");
  const data={pickup:null,destination:null};let session=null,sessionPromise=null,quoteRun=0,routeReady=false,currentQuote=null,authenticated=false,cardProof=null,cardShown=false,activeQuote=null,lastCompletedQuote=null,rideRefreshing=false;
- const msg={entrada:"Digite pelo menos três letras ou um endereço válido.",limite:"Limite de consultas atingido. Tente novamente em alguns instantes.",busca:"A busca está temporariamente indisponível. Tente novamente.",fora_area:"Escolha um endereço em Toledo, Ouro Verde do Oeste ou Novo Sobradinho.",sessao:"Sua sessão terminou. Escolha novamente os dois endereços.",indisponivel:"A consulta de endereços ainda não está disponível. Tente mais tarde.",confirme:"Confirme dois endereços diferentes.",rota:"O valor está indisponível agora. Seus endereços continuam selecionados.",aguarde:"Aguarde um instante e tente novamente.",desatualizado:"As sugestões foram atualizadas. Tente novamente."};
+ const msg={entrada:"Digite pelo menos três letras ou um endereço válido.",limite:"Limite temporário de consultas atingido. Tente novamente em alguns instantes.",limite_campo:"Este campo atingiu o limite de consultas. Inicie uma nova consulta se precisar.",limite_sessao:"Esta sessão atingiu o limite de consultas. Reabra o aplicativo para iniciar outra.",busca:"A busca está temporariamente indisponível. Tente novamente.",fora_area:"Escolha um endereço em Toledo, Ouro Verde do Oeste ou Novo Sobradinho.",sessao:"Sua sessão terminou. Escolha novamente os dois endereços.",indisponivel:"A consulta de endereços ainda não está disponível. Tente mais tarde.",confirme:"Confirme dois endereços diferentes.",rota:"O valor está indisponível agora. Seus endereços continuam selecionados.",aguarde:"Aguarde um instante e tente novamente.",desatualizado:"As sugestões foram atualizadas. Tente novamente."};
  function friendly(error){return msg[error?.code]||"Não foi possível concluir agora. Confira sua conexão e tente novamente.";}
  async function post(path,body,signal){
   const response=await fetch("/passageiro/api/"+path,{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal});
@@ -66,7 +66,7 @@
    if(f.revision||f.selectedId)f.reset=true;
    f.revision=null;f.selectedId=null;f.sequence++;f.options=[];hide();list.replaceChildren();clear.hidden=input.value.length===0;
    status.className="field-status";status.textContent=input.value.trim().length>0&&input.value.trim().length<3?"Digite pelo menos três letras.":"";clearResult();notice.textContent="";
-   if(input.value.trim().length>=3){const seq=f.sequence;f.timer=setTimeout(()=>search(seq),380);}
+   if(input.value.trim().length>=3){const seq=f.sequence;f.timer=setTimeout(()=>search(seq),600);}
   }
   async function select(option,seq){
    if(seq!==f.sequence)return;
