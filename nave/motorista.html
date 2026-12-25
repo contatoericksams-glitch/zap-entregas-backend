@@ -6,7 +6,7 @@
 <link rel="manifest" href="/motorista-assets/app.webmanifest">
 <link rel="icon" href="/motorista-assets/nave-192.svg">
 <link rel="stylesheet" href="/motorista-assets/app.css?v=6">
-<script defer src="/motorista-assets/app.js?v=9"></script>
+<script defer src="/motorista-assets/app.js?v=10"></script>
 </head><body><main>
 <header><p class="brand">NAVE <span>PRIMEIRA CLASSE</span></p><h1>Painel do motorista</h1></header>
 <p id="message" role="status" aria-live="polite"></p>
@@ -59,8 +59,8 @@
 <h3>1. Cadastro inicial</h3><p>Envie seus documentos básicos em JPG, PNG ou PDF de até 5 MB. Cada arquivo é salvo assim que o envio é confirmado. Os documentos são privados.</p>
 <p id="docs-basic-progress" role="status" aria-live="polite"></p>
 <div id="docs-list"></div>
-<div id="docs-basic-received" class="docs-received" hidden><h3>Cadastro inicial recebido</h3><p>Seus documentos básicos foram recebidos. A Central fará a revisão; isso ainda não é aprovação final. Você pode completar as exigências restantes agora ou voltar depois.</p><button id="docs-continue" type="button">Completar requisitos antes da primeira corrida</button> <button id="docs-later" type="button" class="quiet">Sair e continuar depois</button></div>
-<details id="docs-before-rides" class="docs-before"><summary>2. Antes da primeira corrida <span id="docs-extra-progress"></span></summary><p>Complete os requisitos restantes quando estiver pronto. Todos precisam ser enviados e aprovados pela Central antes de receber corridas. Foto de perfil: somente JPG ou PNG; após aprovada, identifica você ao passageiro quando aceitar uma corrida.</p><div id="docs-extra-list"></div></details>
+<div id="docs-basic-received" class="docs-received" hidden><h3>Cadastro inicial recebido</h3><p>Seus documentos básicos foram recebidos. A Central fará a revisão e orientará se precisar de alguma complementação. Você pode enviar sua foto agora ou voltar depois.</p><button id="docs-continue" type="button">Enviar foto de perfil</button> <button id="docs-later" type="button" class="quiet">Sair e continuar depois</button></div>
+<details id="docs-before-rides" class="docs-before" hidden><summary><span id="docs-extra-heading">2. Foto de perfil</span> <span id="docs-extra-progress"></span></summary><p id="docs-extra-intro">Foto de perfil: somente JPG ou PNG. Após aprovada, identifica você ao passageiro quando aceitar uma corrida. A Central orientará qualquer requisito complementar antes de liberar corridas.</p><div id="docs-extra-list"></div></details>
 <button id="docs-refresh" class="quiet" type="button">Atualizar situação</button>
 </section>
 <section id="panel" hidden>

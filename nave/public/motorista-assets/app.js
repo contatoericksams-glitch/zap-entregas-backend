@@ -288,6 +288,9 @@ $("reset").addEventListener("submit",async e => {
   document.addEventListener("visibilitychange", () => {if(document.hidden) maskAll();});
 }
 
+// The main application collects the four basic documents; profile photo after basic submission.
+// Supplemental uploads stay on a separate, authenticated link given by Central.
+const complementaryMode = new URLSearchParams(location.search).get("documentos")==="complementares";
 const basicDocumentKinds = new Set(["cnh_ear","vehicle_registration","background_state","residence_proof"]);
 const documentTypes = [
   [
@@ -337,14 +340,20 @@ async function loadDocuments() {
     if(before!==token || $("documents").hidden) return;
     $("docs-state").textContent=page.status==="approved" ?
       "Revisão documental concluída. A operação depende da liberação da central. Saia e entre novamente para conferir o painel." :
-      "Seu cadastro ainda não foi aprovado. Envie os documentos iniciais e complete os requisitos restantes antes da primeira corrida.";
+      "Envie os documentos básicos e acompanhe a análise da Central. O cadastro não libera corridas automaticamente.";
+    if(complementaryMode){
+      $("docs-extra-heading").textContent="2. Complementação solicitada pela Central";
+      $("docs-extra-intro").textContent="Use este espaço somente para enviar os documentos complementares que a Central solicitou. A equipe conferirá os requisitos antes da liberação para corridas.";
+      $("docs-continue").textContent="Enviar complementação";
+    }
     const docs=page.documents||{};
     const received=([kind])=>["pending","approved"].includes(docs[kind]);
-    const basics=documentTypes.filter(([kind])=>basicDocumentKinds.has(kind)), extra=documentTypes.filter(([kind])=>!basicDocumentKinds.has(kind));
+    const basics=documentTypes.filter(([kind])=>basicDocumentKinds.has(kind)), extra=documentTypes.filter(([kind])=>!basicDocumentKinds.has(kind)&&(complementaryMode||kind==="driver_photo"));
     const basicCount=basics.filter(received).length, extraCount=extra.filter(received).length;
     $("docs-basic-progress").textContent=basicCount+" de "+basics.length+" documentos básicos recebidos.";
     $("docs-extra-progress").textContent="("+extraCount+"/"+extra.length+" recebidos)";
     $("docs-basic-received").hidden=basicCount!==basics.length||page.status==="approved";
+    $("docs-before-rides").hidden=!complementaryMode&&basicCount!==basics.length;
     const renderDocument=([kind,label])=>{
       const row=document.createElement("section"); row.className="document-row";
       const title=document.createElement("h3");title.textContent=label;
