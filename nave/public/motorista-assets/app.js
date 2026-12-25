@@ -288,10 +288,10 @@ $("reset").addEventListener("submit",async e => {
   document.addEventListener("visibilitychange", () => {if(document.hidden) maskAll();});
 }
 
-// The main application collects the four basic documents and profile photo.
+// The main application collects the three basic documents; profile photo after basic submission.
 // Supplemental uploads stay on a separate, authenticated link given by Central.
 const complementaryMode = new URLSearchParams(location.search).get("documentos")==="complementares";
-const basicDocumentKinds = new Set(["cnh_ear","vehicle_registration","background_state","residence_proof"]);
+const basicDocumentKinds = new Set(["cnh_ear","background_state","residence_proof"]);
 const documentTypes = [
   [
     "driver_photo",
@@ -353,6 +353,7 @@ async function loadDocuments() {
     $("docs-basic-progress").textContent=basicCount+" de "+basics.length+" documentos básicos recebidos.";
     $("docs-extra-progress").textContent="("+extraCount+"/"+extra.length+" recebidos)";
     $("docs-basic-received").hidden=basicCount!==basics.length||page.status==="approved";
+    $("docs-before-rides").hidden=!complementaryMode&&basicCount!==basics.length;
     const renderDocument=([kind,label])=>{
       const row=document.createElement("section"); row.className="document-row";
       const title=document.createElement("h3");title.textContent=label;
