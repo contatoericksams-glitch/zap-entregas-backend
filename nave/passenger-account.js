@@ -43,14 +43,20 @@ function createPassengerAccount({db,env=process.env,clientFactory,now=Date.now,m
    return {authenticated:true};
   }finally{s.otpVerifying=false;}
  }
+ // Enrollment is intentionally independent from ride/checkout release.
+ const enrollmentReady=async()=>profile.configured()&&read(await timed(db.rpc("nave_passenger_profile_enrollment_ready")))===true;
+ async function registration(user){
+  const available=await enrollmentReady(),complete=available&&await profile.complete(user);
+  return {profileRequired:!complete,profileAvailable:available,profileComplete:complete};
+ }
  async function bind(s,quoteId){
   if(!s.authUser)return {error:"autenticacao"};
   const q=s.quote;
   if(!q||q.id!==quoteId||q.until<=now()||s.fields.pickup.verified?.revision!==q.pickupRevision||s.fields.destination.verified?.revision!==q.destinationRevision)return {error:"cotacao"};
   const result=read(await timed(db.rpc("nave_bind_passenger_web_quote",{p_id:q.id,p_user:s.authUser,p_pickup:q.pickup,p_destination:q.destination,p_cents:q.cents,p_until:new Date(q.until).toISOString()})));
   if(result!==true)return {error:"cotacao"};
-  const ready=await webReady(),required=profile.enabled()&&!(profile.configured()&&await profile.complete(s.authUser));
-  return {quoteId:q.id,expiresAt:new Date(q.until).toISOString(),fareCents:q.cents,profileRequired:required&&ready,profileAvailable:profile.configured(),rideRequestAvailable:ready&&!required};
+  const ready=await webReady(),reg=await registration(s.authUser);
+  return {quoteId:q.id,expiresAt:new Date(q.until).toISOString(),fareCents:q.cents,...reg,rideRequestAvailable:ready&&reg.profileComplete};
  }
  async function status(s,quoteId){
   if(!s.authUser||!uuid.test(quoteId||""))return {error:"autenticacao"};
@@ -58,7 +64,7 @@ function createPassengerAccount({db,env=process.env,clientFactory,now=Date.now,m
   if(!q)return {error:"nao_encontrado"};
   // No rides can be linked by the public endpoints. Future trusted transaction
   // must set ride_id atomically only after actual eligible-driver dispatch.
-  if(!q.ride_id)return {status:Date.parse(q.expires_at)>now()?"quote_ready":"expired",fareCents:q.fare_cents,rideRequestAvailable:Date.parse(q.expires_at)>now()&&await webReady()};
+  if(!q.ride_id){const reg=await registration(s.authUser);return {status:Date.parse(q.expires_at)>now()?"quote_ready":"expired",fareCents:q.fare_cents,...reg,rideRequestAvailable:Date.parse(q.expires_at)>now()&&await webReady()&&reg.profileComplete};}
   const ride=read(await timed(db.from("nave_wa_ride_requests").select("id,status,quote_is_test_only,fare_quote_cents,requested_payment_method").eq("id",q.ride_id).maybeSingle()));
   if(!ride||ride.quote_is_test_only!==false||Number(ride.fare_quote_cents)!==Number(q.fare_cents))return {error:"nao_encontrado"};
   const paid=read(await timed(db.rpc("nave_prepaid_confirmed",{p_ride:ride.id})))===true;
@@ -77,7 +83,7 @@ function createPassengerAccount({db,env=process.env,clientFactory,now=Date.now,m
  async function requestRide(s,body){
   if(!s.authUser||!uuid.test(body?.quoteId||"")||!["PIX","CARD"].includes(body?.method))return {error:"autenticacao"};
   if(!await webReady())return {error:"indisponivel"};
-  if(profile.enabled()&&(!profile.configured()||!await profile.complete(s.authUser)))return {error:"perfil_obrigatorio"};
+  if(!await enrollmentReady()||!await profile.complete(s.authUser))return {error:"perfil_obrigatorio"};
   const result=read(await timed(db.rpc("nave_request_web_ride",{p_user:s.authUser,p_quote:body.quoteId,p_method:body.method})))?.[0];
   if(result?.st==="profile_required")return {error:"perfil_obrigatorio"};
   return {status:result?.st??"unavailable"};
@@ -141,7 +147,7 @@ function createPassengerAccount({db,env=process.env,clientFactory,now=Date.now,m
  async function saveProfile(s,body){
   if(!s.authUser||!uuid.test(body?.quoteId||""))return {error:"autenticacao"};
   const user=s.authUser;
-  if(!profile.configured()||!await webReady())return {error:"indisponivel"};
+  if(!await enrollmentReady())return {error:"indisponivel"};
   if(s.profileSaving||(s.profileAttempts||0)>=4)return {error:"limite"};
   const q=read(await timed(db.from("nave_passenger_web_quotes").select("id,expires_at,ride_id").eq("id",body.quoteId).eq("auth_user_id",user).maybeSingle()));
   if(s.authUser!==user||!q||q.ride_id||Date.parse(q.expires_at)<=now())return {error:"cotacao"};
