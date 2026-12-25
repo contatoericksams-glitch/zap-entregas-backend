@@ -242,7 +242,7 @@ async function openDriver(id){
     $("driver-info").textContent=label(p.status)+" · Envio "+date(p.submitted_at)+(p.own?" · Seu cadastro: somente outro responsável independente pode revisar.":"");
     const canReview=!p.own&&["pending","under_review","rejected"].includes(p.status);
     $("documents").append(el("h3","Documentos obrigatórios","section-label"));
-    const extraKinds=new Set(["vehicle_registration","background_federal","inss_contribution","passenger_accident_insurance","municipal_driver_registration"]);
+    const extraKinds=new Set(["background_federal","inss_contribution","passenger_accident_insurance","municipal_driver_registration"]);
     if(canReview&&data.required.some(x=>extraKinds.has(x.type)&&(!x.document||["rejected","expired"].includes(x.document.review_status)))){
       $("documents").append(el("p","O motorista pode concluir os documentos básicos sem este passo. Se for necessária complementação para habilitar corridas, encaminhe este link ao motorista. Ele precisará entrar no próprio aparelho com CPF e PIN.","guard"));
       const supplement=el("a","Link de complementação (CPF e PIN)","quiet");supplement.href="/motorista/?documentos=complementares";supplement.target="_blank";supplement.rel="noopener noreferrer";$("documents").append(supplement);
