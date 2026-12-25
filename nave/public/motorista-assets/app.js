@@ -288,10 +288,10 @@ $("reset").addEventListener("submit",async e => {
   document.addEventListener("visibilitychange", () => {if(document.hidden) maskAll();});
 }
 
-// The main application collects the three basic documents; profile photo after basic submission.
+// The main application collects the four basic documents; profile photo after basic submission.
 // Supplemental uploads stay on a separate, authenticated link given by Central.
 const complementaryMode = new URLSearchParams(location.search).get("documentos")==="complementares";
-const basicDocumentKinds = new Set(["cnh_ear","background_state","residence_proof"]);
+const basicDocumentKinds = new Set(["cnh_ear","vehicle_registration","background_state","residence_proof"]);
 const documentTypes = [
   [
     "driver_photo",
