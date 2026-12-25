@@ -69,7 +69,7 @@ grant execute on function public.nave_request_web_ride(uuid,uuid,text) to servic
 
 
 CREATE FUNCTION public.nave_take_expired_passenger_profiles() RETURNS TABLE(owner_id uuid,object_path text)
- LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $
+ LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $function$
  BEGIN
  RETURN QUERY UPDATE public.nave_passenger_private_profiles p SET purge_started_at=coalesce(p.purge_started_at,clock_timestamp())
  WHERE p.auth_user_id IN (SELECT x.auth_user_id FROM public.nave_passenger_private_profiles x
@@ -77,7 +77,7 @@ CREATE FUNCTION public.nave_take_expired_passenger_profiles() RETURNS TABLE(owne
  AND NOT EXISTS(SELECT 1 FROM public.nave_wa_ride_requests r WHERE r.web_passenger_id=x.auth_user_id AND r.status IN ('dispatching','accepted','arriving','in_progress'))
  ORDER BY x.expires_at LIMIT 20 FOR UPDATE SKIP LOCKED)
  RETURNING p.auth_user_id,p.selfie_path;
- END $;
+ END; $function$;
 REVOKE ALL ON FUNCTION public.nave_take_expired_passenger_profiles() FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.nave_take_expired_passenger_profiles() TO service_role;
 COMMIT;
