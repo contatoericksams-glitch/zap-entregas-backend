@@ -15,7 +15,8 @@
   quote.disabled=!(data.pickup?.revision&&data.destination?.revision)||!routeReady;
   hint.textContent=!routeReady&&session?"A consulta de valor ainda não está disponível.":data.pickup?.revision&&data.destination?.revision?"Confira os locais e consulte o valor.":"Selecione os dois endereços nas sugestões.";
  }
- function clearResult(){quoteRun++;if(!activeQuote)currentQuote=null;result.hidden=true;if(!activeQuote)$("account-box").hidden=true;updateQuote();}
+ function clearProfile(){const form=$("passenger-profile");form.reset();form.hidden=true;$("profile-status").textContent="";}
+ function clearResult(){clearProfile();quoteRun++;if(!activeQuote)currentQuote=null;result.hidden=true;if(!activeQuote)$("account-box").hidden=true;updateQuote();}
  function invalidateSession(){
   session=null;routeReady=false;authenticated=false;hideCard();$("account-logout").hidden=true;$("receipt-text").textContent="";$("receipt-text").hidden=true;$("receipt-download").hidden=true;$("account-box").hidden=false;$("account-send").hidden=false;$("account-email").hidden=false;$("account-code-box").hidden=true;for(const field of Object.values(data)){if(!field)continue;field.revision=null;field.selectedId=null;field.reset=true;field.status.textContent="Escolha o endereço novamente.";field.status.className="field-status";}
   clearResult();
@@ -120,6 +121,8 @@
    if(currentQuote!==id)return;
    $("account-status").textContent="E-mail confirmado. Consulta vinculada à sua conta, válida até "+new Date(r.expiresAt).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})+". Nenhuma corrida ou cobrança foi criada.";
    $("ride-actions").hidden=!r.rideRequestAvailable;
+   $("passenger-profile").hidden=!r.profileRequired||!r.profileAvailable;
+   if(r.profileRequired&&!r.profileAvailable)$("account-status").textContent="Cadastro temporariamente indisponível. Nenhuma corrida ou cobrança foi criada.";
    $("account-send").hidden=true;$("account-email").hidden=true;$("account-code-box").hidden=true;
   }catch{$("account-status").textContent="Esta consulta venceu ou não está disponível. Consulte o valor novamente.";}
  }
@@ -135,6 +138,31 @@
   catch{$("account-status").textContent="Código inválido ou expirado. Confira o código.";}
   finally{el.disabled=false;}
  });
+ async function selfieData(file){
+  if(!file||!["image/jpeg","image/png"].includes(file.type)||file.size>8*1024*1024)throw Error("foto");
+  const bitmap=await createImageBitmap(file);
+  try{
+   if(bitmap.width<160||bitmap.height<160||bitmap.width*bitmap.height>32000000)throw Error("foto");
+   const scale=Math.min(1,640/Math.max(bitmap.width,bitmap.height)),canvas=document.createElement("canvas");
+   canvas.width=Math.round(bitmap.width*scale);canvas.height=Math.round(bitmap.height*scale);
+   if(canvas.width<160||canvas.height<160)throw Error("foto");
+   const context=canvas.getContext("2d",{alpha:false});context.fillStyle="#fff";context.fillRect(0,0,canvas.width,canvas.height);context.drawImage(bitmap,0,0,canvas.width,canvas.height);
+   for(const quality of [.76,.62,.48,.36]){const value=canvas.toDataURL("image/jpeg",quality);if(value.length<=110000)return value;}
+   throw Error("foto");
+  }finally{bitmap.close();}
+ }
+ $("passenger-profile").addEventListener("submit",async e=>{
+  e.preventDefault();if(!authenticated||!currentQuote||activeQuote)return;
+  const button=$("profile-save"),id=currentQuote;button.disabled=true;$("profile-status").textContent="Salvando seu cadastro em segurança…";
+  try{
+   const selfie=await selfieData($("profile-selfie").files[0]);
+   if(!authenticated||currentQuote!==id)return;
+   await post("account/profile",{session:await getSession(),quoteId:id,name:$("profile-name").value,address:$("profile-address").value,cpf:$("profile-cpf").value,selfie,noticeVersion:"passenger-safety-v1",acknowledged:$("profile-ack").checked});
+   clearProfile();if(currentQuote===id)await bindCurrent();
+  }catch(e){
+   $("profile-status").textContent=e.code==="perfil_dados"?"Confira seu nome completo, CPF e endereço.":e.code==="perfil_expirado"?"Cadastro anterior expirado. Solicite suporte para concluir a atualização.":e.message==="foto"||e.code==="perfil_foto"?"Selecione uma foto clara JPG ou PNG de até 8 MB.":"Não foi possível salvar. Confira a consulta e tente novamente.";
+  }finally{button.disabled=false;}
+ });
  function hideCard(){
   cardProof=null;cardShown=false;$("driver-identification").hidden=true;$("driver-photo").removeAttribute("src");$("driver-identity").textContent="";$("driver-ack").disabled=true;$("ride-checkout").hidden=true;$("checkout-link").replaceChildren();
  }
@@ -146,7 +174,7 @@
    $("ride-state").textContent=r.status==="no_driver"?"Nenhum motorista disponível. Nenhuma cobrança foi criada.":r.status==="sent"||r.status==="already"?"Procurando motorista disponível…":"Não foi possível solicitar esta corrida agora.";
    $("ride-live").hidden=false;
    if(["sent","already"].includes(r.status)){activeQuote=currentQuote;$("ride-actions").hidden=true;$("pickup").disabled=true;$("destination").disabled=true;for(const b of document.querySelectorAll("[data-clear]"))b.disabled=true;await refreshRide();}
-  }catch{$("account-status").textContent="A solicitação ainda não está disponível. Nenhuma cobrança foi criada.";}
+  }catch(e){if(e.code==="perfil_obrigatorio")await bindCurrent();else $("account-status").textContent="A solicitação ainda não está disponível. Nenhuma cobrança foi criada.";}
   finally{$("ride-pix").disabled=false;$("ride-card-pay").disabled=false;}
  }
  async function refreshRide(){

@@ -1,9 +1,11 @@
 "use strict";
 const {createHmac,randomBytes,createHash}=require("node:crypto");
 const {loadApprovedDriverPhoto}=require("./driver-card");
+const {createPassengerProfile}=require("./passenger-profile");
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const emailPattern=/^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 function createPassengerAccount({db,env=process.env,clientFactory,now=Date.now,mp,photoLoader=loadApprovedDriverPhoto}){
+ const profile=createPassengerProfile({db,env,now});
  const key=env.SUPABASE_PUBLISHABLE_KEY||env.SUPABASE_ANON_KEY;
  const secret=env.NAVE_PASSENGER_SESSION_SECRET||env.META_APP_SECRET||"";
  let configured=false;
@@ -47,7 +49,8 @@ function createPassengerAccount({db,env=process.env,clientFactory,now=Date.now,m
   if(!q||q.id!==quoteId||q.until<=now()||s.fields.pickup.verified?.revision!==q.pickupRevision||s.fields.destination.verified?.revision!==q.destinationRevision)return {error:"cotacao"};
   const result=read(await timed(db.rpc("nave_bind_passenger_web_quote",{p_id:q.id,p_user:s.authUser,p_pickup:q.pickup,p_destination:q.destination,p_cents:q.cents,p_until:new Date(q.until).toISOString()})));
   if(result!==true)return {error:"cotacao"};
-  return {quoteId:q.id,expiresAt:new Date(q.until).toISOString(),fareCents:q.cents,rideRequestAvailable:await webReady()};
+  const ready=await webReady(),required=profile.enabled()&&!(profile.configured()&&await profile.complete(s.authUser));
+  return {quoteId:q.id,expiresAt:new Date(q.until).toISOString(),fareCents:q.cents,profileRequired:required&&ready,profileAvailable:profile.configured(),rideRequestAvailable:ready&&!required};
  }
  async function status(s,quoteId){
   if(!s.authUser||!uuid.test(quoteId||""))return {error:"autenticacao"};
@@ -74,7 +77,9 @@ function createPassengerAccount({db,env=process.env,clientFactory,now=Date.now,m
  async function requestRide(s,body){
   if(!s.authUser||!uuid.test(body?.quoteId||"")||!["PIX","CARD"].includes(body?.method))return {error:"autenticacao"};
   if(!await webReady())return {error:"indisponivel"};
+  if(profile.enabled()&&(!profile.configured()||!await profile.complete(s.authUser)))return {error:"perfil_obrigatorio"};
   const result=read(await timed(db.rpc("nave_request_web_ride",{p_user:s.authUser,p_quote:body.quoteId,p_method:body.method})))?.[0];
+  if(result?.st==="profile_required")return {error:"perfil_obrigatorio"};
   return {status:result?.st??"unavailable"};
  }
  async function card(s,quoteId){
@@ -133,7 +138,18 @@ function createPassengerAccount({db,env=process.env,clientFactory,now=Date.now,m
   const row=read(await timed(db.from("nave_web_ride_receipts").select("receipt_id,issued_at,payload").eq("ride_id",r.id).eq("auth_user_id",s.authUser).maybeSingle()));
   return row?{status:"issued",receipt:row}:{error:"nao_encontrado"};
  }
+ async function saveProfile(s,body){
+  if(!s.authUser||!uuid.test(body?.quoteId||""))return {error:"autenticacao"};
+  const user=s.authUser;
+  if(!profile.configured()||!await webReady())return {error:"indisponivel"};
+  if(s.profileSaving||(s.profileAttempts||0)>=4)return {error:"limite"};
+  const q=read(await timed(db.from("nave_passenger_web_quotes").select("id,expires_at,ride_id").eq("id",body.quoteId).eq("auth_user_id",user).maybeSingle()));
+  if(s.authUser!==user||!q||q.ride_id||Date.parse(q.expires_at)<=now())return {error:"cotacao"};
+  s.profileSaving=true;s.profileAttempts=(s.profileAttempts||0)+1;
+  try{return await profile.save(user,body);}finally{s.profileSaving=false;}
+ }
+ if(env.NAVE_PASSENGER_PROFILE_RETENTION_ENABLED==="true"&&db){const run=()=>profile.purge().catch(()=>console.warn("NAVE passenger retention unavailable"));void run();const timer=setInterval(run,60*60*1000);timer.unref();}
  function logout(s){s.authUser=null;s.authEmail=null;s.otpEmail=null;s.otpSentAt=null;return {signedOut:true};}
- return {configured,send,verify,bind,status,webReady,requestRide,card,acknowledge,checkout,recover,cancel,receipt,logout};
+ return {configured,send,verify,bind,status,webReady,requestRide,card,acknowledge,checkout,recover,cancel,receipt,logout,saveProfile};
 }
 module.exports={createPassengerAccount};

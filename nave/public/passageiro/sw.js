@@ -1,5 +1,5 @@
 "use strict";
-const CACHE="nave-passenger-shell-v2";
+const CACHE="nave-passenger-shell-v3";
 const SHELL=["/passageiro/","/passageiro/style.css","/passageiro/app.js","/passageiro/manifest.webmanifest","/passageiro/icon-192.png","/passageiro/icon-512.png"];
 self.addEventListener("install",event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL)).then(()=>self.skipWaiting())));
 self.addEventListener("activate",event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith("nave-passenger-shell-")&&key!==CACHE).map(key=>caches.delete(key)))).then(()=>self.clients.claim())));

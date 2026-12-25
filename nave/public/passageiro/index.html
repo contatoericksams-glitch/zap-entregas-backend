@@ -45,6 +45,15 @@
 <button id="account-send" type="button" class="primary">Enviar código</button>
 <div id="account-code-box" hidden><label for="account-code">Código recebido no e-mail</label><div class="input-line"><input id="account-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></div><button id="account-verify" type="button" class="primary">Confirmar e-mail</button></div>
 <p id="account-status" role="status" aria-live="polite"></p><button id="account-logout" type="button" class="install" hidden>Sair da conta</button>
+<form id="passenger-profile" hidden><h3>Cadastro para solicitar sua primeira corrida</h3><p>Para segurança do motorista, prevenção e apuração de incidentes e suporte, solicitamos estes dados antes de procurar um motorista. A consulta de valor continua livre. O e-mail é confirmado; os dados declarados e a foto não verificam sua identidade.</p>
+<label for="profile-name">Nome completo</label><input id="profile-name" autocomplete="name" maxlength="120" required>
+<label for="profile-address">Endereço residencial completo informado por você</label><textarea id="profile-address" autocomplete="street-address" maxlength="350" rows="3" required></textarea>
+<label for="profile-cpf">CPF</label><input id="profile-cpf" inputmode="numeric" autocomplete="off" maxlength="18" required>
+<label for="profile-selfie">Sua foto (selfie)</label><input id="profile-selfie" type="file" accept="image/jpeg,image/png" capture="user" required>
+<p>Os dados ficam em armazenamento privado, não são enviados ao motorista e não usamos reconhecimento facial ou biometria. O cadastro será mantido durante sua utilização da NAVE e poderá ser eliminado após 12 meses sem uso, salvo retenção necessária por lei ou incidente. Consulte a <a href="/privacidade.html">política de privacidade</a> e use o canal nela indicado para solicitar acesso, atualização ou eliminação. O cadastro é condição para solicitar a corrida, não para consultar valores.</p>
+<label><input id="profile-ack" type="checkbox" required> Li estas informações e confirmo que os dados informados são meus.</label>
+<button id="profile-save" type="submit" class="primary">Salvar cadastro</button>
+<p id="profile-status" role="status" aria-live="polite"></p></form>
 <div id="ride-actions" hidden><h3>Solicitar corrida</h3><p>Escolha Pix antecipado ou cartão. O pagamento será solicitado somente depois que um motorista aceitar.</p>
 <button id="ride-pix" type="button" class="primary">Solicitar com Pix</button><button id="ride-card-pay" type="button" class="primary">Solicitar com cartão</button></div>
 <div id="ride-live" hidden><p id="ride-state" role="status" aria-live="polite"></p><button id="ride-refresh" type="button" class="install">Atualizar corrida</button><button id="ride-cancel" type="button" class="install" hidden>Cancelar corrida</button><button id="ride-receipt" type="button" class="install" hidden>Ver recibo</button><pre id="receipt-text" hidden></pre><button id="receipt-download" type="button" class="install" hidden>Baixar recibo</button></div>
