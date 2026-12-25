@@ -2,6 +2,7 @@
 const path=require("node:path");
 const {createHash,randomBytes,timingSafeEqual}=require("node:crypto");
 const {createClient}=require("@supabase/supabase-js");
+const {createPassengerIncident}=require("./passenger-incident");
 const ORIGIN="https://nave-whatsapp-backend.onrender.com";
 const COOKIE="__Host-nave-central";
 const RECOVERY_COOKIE="__Host-nave-central-recovery";
@@ -27,6 +28,7 @@ const cappedFetch=(url,init={})=>fetch(url,{...init,signal:init.signal?AbortSign
 const pageSize=30;
 
 function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
+  const incident=createPassengerIncident(db,env);
   const sessions=new Map(), attempts=new Map(), recoveryRate=new Map(), recovery=new Map();
   const ready=()=>{
     try {
@@ -45,7 +47,7 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
   }
   const security=res=>res.set({
     "Cache-Control":"no-store, private",
-    "Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'",
+    "Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'",
     "Referrer-Policy":"no-referrer",
     "X-Frame-Options":"DENY",
     "X-Content-Type-Options":"nosniff",
@@ -356,9 +358,9 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
     return res.json({reviewed:true});
   },true));
 
-  app.get("/central/api/corridas",protect(async(req,res)=>{
+  app.get("/central/api/corridas",protect(async(req,res,s)=>{
     const page=getPage(req);if(page===null)return res.sendStatus(400);
-    const rows=read(await paged(db.from("nave_wa_ride_requests").select("id,status,created_at,updated_at,accepted_at,accepted_driver_id,accepted_vehicle_id,fare_quote_cents,route_distance_m,requested_payment_method").eq("quote_is_test_only",false).order("created_at",{ascending:false}).order("id"),page));
+    const rows=read(await paged(db.from("nave_wa_ride_requests").select("id,status,created_at,updated_at,accepted_at,accepted_driver_id,accepted_vehicle_id,fare_quote_cents,route_distance_m,requested_payment_method,web_passenger_id").eq("quote_is_test_only",false).order("created_at",{ascending:false}).order("id"),page));
     const ids=rows.map(x=>x.id);
     if(!ids.length)return respond(res,rows,page);
     const [orders,paid,receipts]=await Promise.all([
@@ -372,12 +374,20 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
       const confirmed=!!(o?.status==="paid"&&p?.provider==="mercado_pago"&&p.payment_method===o.payment_choice&&p.payment_method===r.requested_payment_method&&
         p.pix_reference&&p.pix_reference===o.payment_reference&&Number(p.amount_cents)===Number(o.amount_cents)&&Number(p.amount_cents)===Number(r.fare_quote_cents));
       const payment=o?{status:o.status,choice:o.payment_choice,amount_cents:o.amount_cents,confirmed,confirmed_at:confirmed?p.paid_at:null}:null;
-      return {...r,payment,receipt_state:rec?.delivery_state||null,receipt_issued_at:rec?.issued_at||null,
+      const {web_passenger_id,...publicRide}=r;
+      return {...publicRide,incident_available:incident.ready()&&Boolean(web_passenger_id&&r.accepted_driver_id)&&r.accepted_driver_id!==s.user&&web_passenger_id!==s.user&&["accepted","arriving","in_progress","completed","cancelled"].includes(r.status),payment,receipt_state:rec?.delivery_state||null,receipt_issued_at:rec?.issued_at||null,
         payout_status:r.status==="completed"&&confirmed?"awaiting_financial_reconciliation":"not_eligible"};
     });
     return respond(res,result,page);
   }));
 
+
+  app.post("/central/api/incidentes/:ride",protect(async(req,res,s)=>{
+    if(!incident.ready())return res.sendStatus(404);
+    const data=await incident.disclose({client:s.client,actor:s.user,rideId:req.params.ride,protocol:req.body?.protocol,category:req.body?.category,scope:req.body?.scope});
+    if(data.error)return res.sendStatus(data.error==="entrada"?400:data.error==="negado"?403:404);
+    return res.json(data);
+  },true));
 
   app.get("/central/api/inscricoes",protect(async(req,res,s)=>{
     const page=getPage(req);if(page===null)return res.sendStatus(400);

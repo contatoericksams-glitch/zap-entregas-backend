@@ -28,6 +28,7 @@ async function request(url,{body,method=body?"POST":"GET"}={}){
 }
 function clearSensitive(){ $("totp-secret").textContent="";$("secret-box").hidden=true;$("enrollment-code").value="";$("totp").value="";$("password").value="";$("reset-central-password").value="";$("reset-central-confirm").value="";$("reset-central-totp").value="";$("factor").replaceChildren(); }
 function showLogin(){
+  clearIncident();$("incident-box").hidden=true;
   serial++;
   clearSensitive();dashboardSession=null;currentDriver=null;
   $("login").hidden=false;$("recover-central").hidden=true;$("reset-central").hidden=true;$("mfa").hidden=true;$("dashboard").hidden=true;$("logout").hidden=true;
@@ -149,19 +150,47 @@ async function reviewInscription(id,decision){
   finally{busy=false;}
 }
 
+let incidentTimer=null;
+function clearIncident(){if(incidentTimer)clearTimeout(incidentTimer);incidentTimer=null;const target=$("incident-result");if(target){target.replaceChildren();target.hidden=true;}}
 function rideRow(row){
   const p=row.payment, box=recordTitle("Corrida "+row.id.slice(0,8),date(row.created_at)+" · Motorista "+(row.accepted_driver_id?row.accepted_driver_id.slice(0,8):"não definido"),row.status);
   box.append(el("p","Valor cotado: "+money(row.fare_quote_cents)+" · Distância cotada: "+(row.route_distance_m==null?"—":(row.route_distance_m/1000).toFixed(2)+" km")));
   box.append(el("small","Pagamento: "+(p?(p.confirmed?"Confirmado pelo provedor: "+money(p.amount_cents)+" em "+date(p.confirmed_at):"Não conciliado ("+label(p.status)+")"):"Sem pedido de pagamento")+" · "+(row.requested_payment_method||"Forma não definida")));
   box.append(el("small","Recibo: "+label(row.receipt_state)));
   box.append(el("small","Repasse: "+(row.payout_status==="awaiting_financial_reconciliation"?"Aguardando apuração financeira; nenhum repasse confirmado neste painel.":"Sem valor elegível confirmado nesta corrida.")));
+  if(row.incident_available&&!dashboardSession?.temporary)box.append(control("Apurar incidente específico",()=>openIncident(row.id)));
   return box;
 }
+let incidentRide=null;
+function openIncident(id){
+  clearIncident();incidentRide=id;$("incident-box").hidden=false;$("incident-form").reset();$("incident-heading").textContent="Incidente da corrida "+id.slice(0,8);$("incident-protocol").focus();
+}
+$("incident-close").addEventListener("click",()=>{clearIncident();incidentRide=null;$("incident-box").hidden=true;});
+$("incident-form").addEventListener("submit",async e=>{
+  e.preventDefault();if(!incidentRide||busy||dashboardSession?.temporary)return;
+  clearIncident();const button=$("incident-submit"),id=incidentRide,run=serial;
+  button.disabled=true;busy=true;
+  try{
+   const r=await request("incidentes/"+id,{body:{protocol:$("incident-protocol").value.trim(),category:$("incident-category").value,scope:$("incident-scope").value}});
+   if(incidentRide!==id||serial!==run||$("incident-box").hidden||!dashboardSession)return;
+   const target=$("incident-result");target.hidden=false;
+   if(r.scope==="identity"){target.append(el("p","Nome declarado: "+r.name),el("p","CPF declarado: "+r.cpf));}
+   else if(r.scope==="residence"){target.append(el("p","Endereço residencial declarado: "+r.address));}
+   else if(r.scope==="photo"&&typeof r.photo==="string"&&/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(r.photo)){
+     const img=el("img");img.src=r.photo;img.alt="Foto declarada pelo passageiro, sem verificação biométrica";img.width=220;target.append(img);
+   }
+   target.append(el("p","Acesso registrado. A foto e os dados declarados não comprovam identidade. Não copie ou compartilhe sem necessidade.", "guard"));
+   incidentTimer=setTimeout(clearIncident,60000);
+  }catch(e){say(e.status===403?"Acesso de incidente negado: confira o caso e a autorização. Nenhum dado foi exibido.":statusText(e));}
+  finally{button.disabled=false;busy=false;}
+});
+document.addEventListener("visibilitychange",()=>{if(document.hidden){clearIncident();incidentRide=null;$("incident-box").hidden=true;}});
 function auditRow(row){
   return recordTitle(row.record_kind+" · "+String(row.record_id).slice(0,12),
     date(row.occurred_at)+" · Responsável "+(row.actor_id||"sistema")+" · Motorista "+row.driver_id,label(row.old_status)+" → "+label(row.new_status));
 }
 async function loadTab(){
+  clearIncident();$("incident-box").hidden=true;
   if(!dashboardSession)return;
   const run=++serial;
   for(const b of $("tabs").querySelectorAll("button"))b.classList.toggle("active",b.dataset.tab===tab);
