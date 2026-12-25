@@ -122,7 +122,9 @@
    $("account-status").textContent="E-mail confirmado. Consulta vinculada à sua conta, válida até "+new Date(r.expiresAt).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})+". Nenhuma corrida ou cobrança foi criada.";
    $("ride-actions").hidden=!r.rideRequestAvailable;
    $("passenger-profile").hidden=!r.profileRequired||!r.profileAvailable;
-   if(r.profileRequired&&!r.profileAvailable)$("account-status").textContent="Cadastro temporariamente indisponível. Nenhuma corrida ou cobrança foi criada.";
+   if(r.profileRequired&&!r.profileAvailable)$("account-status").textContent="E-mail confirmado. O cadastro de segurança será disponibilizado assim que a NAVE concluir sua preparação. Nenhuma corrida ou cobrança foi criada.";
+   else if(r.profileRequired)$("account-status").textContent="E-mail confirmado. Complete seu cadastro para solicitar sua primeira corrida.";
+   else if(r.profileComplete&&!r.rideRequestAvailable)$("account-status").textContent="Cadastro concluído! A solicitação de corridas ainda não está disponível. Você já pode consultar valores.";
    $("account-send").hidden=true;$("account-email").hidden=true;$("account-code-box").hidden=true;
   }catch{$("account-status").textContent="Esta consulta venceu ou não está disponível. Consulte o valor novamente.";}
  }
@@ -171,7 +173,7 @@
   $("ride-pix").disabled=true;$("ride-card-pay").disabled=true;
   try{
    const r=await post("account/request",{session:await getSession(),quoteId:currentQuote,method});
-   $("ride-state").textContent=r.status==="no_driver"?"Nenhum motorista disponível. Nenhuma cobrança foi criada.":r.status==="sent"||r.status==="already"?"Procurando motorista disponível…":"Não foi possível solicitar esta corrida agora.";
+   $("ride-state").textContent=r.status==="no_driver"?"Nenhum motorista disponível. Nenhuma cobrança foi criada.":r.status==="sent"||r.status==="already"?"Estamos buscando motoristas na sua região…":"Não foi possível solicitar esta corrida agora.";
    $("ride-live").hidden=false;
    if(["sent","already"].includes(r.status)){activeQuote=currentQuote;$("ride-actions").hidden=true;$("pickup").disabled=true;$("destination").disabled=true;for(const b of document.querySelectorAll("[data-clear]"))b.disabled=true;await refreshRide();}
   }catch(e){if(e.code==="perfil_obrigatorio")await bindCurrent();else $("account-status").textContent="A solicitação ainda não está disponível. Nenhuma cobrança foi criada.";}
@@ -181,7 +183,7 @@
   if(!activeQuote||rideRefreshing||!authenticated)return;rideRefreshing=true;
   try{
    const result=await post("account/status",{session:await getSession(),quoteId:activeQuote});
-   const labels={dispatching:"Procurando motorista…",accepted:result.paymentConfirmed?"Pagamento confirmado. Aguarde sua Nave.":"Motorista aceitou. Confira os dados antes de pagar.",arriving:"A sua Nave chegou.",in_progress:"Viagem em andamento.",completed:"Viagem concluída.",expired:"O prazo terminou.",cancelled:"Corrida cancelada."};
+   const labels={dispatching:"Estamos buscando motoristas na sua região…",accepted:result.paymentConfirmed?"Pagamento confirmado. Aguarde sua Nave.":"Motorista aceitou. Confira os dados antes de pagar.",arriving:"A sua Nave chegou.",in_progress:"Viagem em andamento.",completed:"Viagem concluída.",expired:"O prazo terminou.",cancelled:"Corrida cancelada."};
    $("ride-state").textContent=labels[result.status]||"Acompanhe a corrida.";
    $("ride-cancel").hidden=!["dispatching","accepted"].includes(result.status)||result.paymentConfirmed===true;
    if(result.status==="completed"){lastCompletedQuote=activeQuote;$("ride-receipt").hidden=false;}
