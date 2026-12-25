@@ -2,6 +2,7 @@
 const {createHmac,randomUUID,timingSafeEqual}=require("node:crypto");
 const {createGoogleRouteClient,googleRouteConfigured}=require("./google-route");
 const {quoteCents}=require("./primeira-classe");
+const {createPassengerAccount}=require("./passenger-account");
 const idPattern=/^[-\w]{6,160}$/;
 const fields=new Set(["pickup","destination"]);
 const clean=(v,max=150)=>typeof v==="string"?v.replace(/[\p{Cc}\p{Cf}<>]/gu," ").replace(/\s+/g," ").trim().slice(0,max):"";
@@ -35,7 +36,8 @@ function locality(d){
  if(!precise&&!route)return null;
  return {city,district,route,number,address,precise};
 }
-function mountPassengerPlaces(app,supabase,{env=process.env,fetcher=globalThis.fetch,now=Date.now,logger=console}={}){
+function mountPassengerPlaces(app,supabase,{env=process.env,fetcher=globalThis.fetch,now=Date.now,logger=console,clientFactory,mp}={}){
+ const account=createPassengerAccount({db:supabase,env,clientFactory,now,mp});
  const configured=passengerConfigured(env),secret=env.NAVE_PASSENGER_SESSION_SECRET||env.META_APP_SECRET||"";
  const sign=(s)=>createHmac("sha256",secret).update("nave-passenger-v1|"+s).digest("base64url");
  const token=(id,exp)=>id+"."+exp+"."+sign(id+"."+exp);
@@ -65,7 +67,7 @@ function mountPassengerPlaces(app,supabase,{env=process.env,fetcher=globalThis.f
   p.requests++;if(creating)p.created++;return true;
  }
  function fail(res,status,error){return res.status(status).json({error});}
- function enter(req,res,create=false){
+ function enter(req,res,create=false,poll=false){
   res.set("Cache-Control","no-store, private");res.set("Vary","Origin");
   if(req.get("origin")!==origin||!req.is("application/json")||(req.get("sec-fetch-site")&&req.get("sec-fetch-site")!=="same-origin")){fail(res,403,"origem");return null;}
   if(!configured||!supabase){fail(res,503,"indisponivel");return null;}
@@ -73,7 +75,7 @@ function mountPassengerPlaces(app,supabase,{env=process.env,fetcher=globalThis.f
   if(create)return {};
   const id=parseToken(req.body?.session);const s=id&&sessions.get(id);
   if(!s||s.expires<=now()){fail(res,401,"sessao");return null;}
-  if(s.requests>=50){fail(res,429,"limite");return null;}s.requests++;
+  if(poll&&s.authUser){if((s.pollRequests??0)>=120){fail(res,429,"limite");return null;}s.pollRequests=(s.pollRequests??0)+1;}else{if(s.requests>=50){fail(res,429,"limite");return null;}s.requests++;}
   return s;
  }
  const reserve=async()=>{
@@ -82,12 +84,13 @@ function mountPassengerPlaces(app,supabase,{env=process.env,fetcher=globalThis.f
  };
  const fieldState=()=>({googleToken:randomUUID(),sequence:-1,ids:new Set(),closed:false,verified:null,selecting:false,calls:0});
  const headers=mask=>({"X-Goog-Api-Key":env.NAVE_GOOGLE_PLACES_API_KEY,"X-Goog-FieldMask":mask});
+ app.get?.("/passageiro/api/config",(_req,res)=>{res.set("Cache-Control","no-store, private");return res.json({accountConfigured:account.configured});});
  app.post("/passageiro/api/session",(req,res)=>{
   if(!enter(req,res,true))return;
   if(sessions.size>=maxSessions)return fail(res,429,"limite");
   const id=randomUUID(),expires=now()+20*60*1000;
   sessions.set(id,{id,expires,requests:0,fields:{pickup:fieldState(),destination:fieldState()},quotes:0,quoting:false});
-  return res.json({session:token(id,expires),routesConfigured:!!routeClient});
+  return res.json({session:token(id,expires),routesConfigured:!!routeClient,accountConfigured:account.configured});
  });
  app.post("/passageiro/api/autocomplete",async(req,res)=>{
   const s=enter(req,res);if(!s)return;
@@ -97,7 +100,7 @@ function mountPassengerPlaces(app,supabase,{env=process.env,fetcher=globalThis.f
   if(f.selecting)return fail(res,409,"aguarde");
   if(sequence<=f.sequence)return fail(res,409,"desatualizado");
   if(reset===true||f.closed){const prior=f;f=fieldState();f.calls=prior.calls;s.fields[field]=f;}
-  f.sequence=sequence;f.ids=new Set();f.verified=null;
+  f.sequence=sequence;f.ids=new Set();f.verified=null;s.quote=null;
   if(f.calls>=18)return fail(res,429,"limite");f.calls++;
   if(!await reserve())return fail(res,429,"limite");
   try{
@@ -157,11 +160,35 @@ function mountPassengerPlaces(app,supabase,{env=process.env,fetcher=globalThis.f
    if(!await reserve())return fail(res,429,"limite");
    const route=await routeClient({placeId:a.id},{placeId:b.id});
    if(s.fields.pickup.verified!==a||s.fields.destination.verified!==b)return fail(res,409,"desatualizado");
-   return res.json({fareCents:quoteCents(route),distanceMeters:route.distance,durationSeconds:route.duration,
-      source:"Google Maps",rideRequestAvailable:false});
+   const cents=quoteCents(route);
+   const quoteId=randomUUID(),until=Math.min(s.expires,now()+10*60000);
+   s.quote={id:quoteId,until,cents,pickup:a.id,destination:b.id,pickupRevision:a.revision,destinationRevision:b.revision};
+   return res.json({fareCents:cents,distanceMeters:route.distance,durationSeconds:route.duration,
+      source:"Google Maps",rideRequestAvailable:false,quoteId,expiresAt:new Date(until).toISOString(),accountConfigured:account.configured});
   }catch{logger.warn("NAVE passenger route unavailable");return fail(res,503,"rota");}
   finally{s.quoting=false;}
  });
- return {configured:()=>configured&&Boolean(supabase),routesConfigured:()=>Boolean(routeClient)};
+ const accountRoute=(action)=>async(req,res)=>{
+  const s=enter(req,res,false,action==="status");if(!s)return;
+  if(!account.configured)return fail(res,503,"indisponivel");
+  try{
+   const result=await account[action](s,action==="send"?req.body?.email:action==="verify"?req.body?.code:["requestRide","acknowledge"].includes(action)?req.body:req.body?.quoteId);
+   if(result.error)return fail(res,result.error==="limite"?429:result.error==="autenticacao"?401:result.error==="nao_encontrado"?404:400,result.error);
+   return res.json(result);
+  }catch{logger.warn("NAVE passenger account unavailable");return fail(res,503,"indisponivel");}
+ };
+ app.post("/passageiro/api/account/send",accountRoute("send"));
+ app.post("/passageiro/api/account/verify",accountRoute("verify"));
+ app.post("/passageiro/api/account/bind",accountRoute("bind"));
+ app.post("/passageiro/api/account/status",accountRoute("status"));
+ app.post("/passageiro/api/account/request",accountRoute("requestRide"));
+ app.post("/passageiro/api/account/card",accountRoute("card"));
+ app.post("/passageiro/api/account/ack",accountRoute("acknowledge"));
+ app.post("/passageiro/api/account/checkout",accountRoute("checkout"));
+ app.post("/passageiro/api/account/recover",accountRoute("recover"));
+ app.post("/passageiro/api/account/cancel",accountRoute("cancel"));
+ app.post("/passageiro/api/account/receipt",accountRoute("receipt"));
+ app.post("/passageiro/api/account/logout",accountRoute("logout"));
+ return {configured:()=>configured&&Boolean(supabase),routesConfigured:()=>Boolean(routeClient),accountConfigured:()=>account.configured};
 }
 module.exports={passengerConfigured,mountPassengerPlaces,locality,validInput};
