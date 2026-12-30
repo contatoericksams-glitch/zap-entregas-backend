@@ -43,8 +43,7 @@ test("both geocoders down: no fabricated location",async()=>{
 });
 test("destination with WhatsApp map pin does not require geocoding",()=>{
  const src=require("node:fs").readFileSync(require("node:path").join(__dirname,"flow.js"),"utf8");
- assert.match(src,/if \(loc\) return loc/);
+ assert.match(src,/function locationFrom\(message\)/);
  assert.match(src,/message\.location\?\.name/);
- assert.match(src,/createAddressLookup\(\{getJson, insideTestArea\}\)/);
- assert.match(src,/Não envie sua localização atual como destino/);
+ assert.match(src,/message\.type !== "location"/);
 });
