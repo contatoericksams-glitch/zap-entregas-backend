@@ -1,12 +1,12 @@
 # Continuidade — zap-entregas-backend
 
-Atualização: 2026-12-30. Branch `cursor/nave-campanha-passageiro-b281`.
+Atualização: 2026-12-30. Branch `cursor/nave-campanha-apps-b281`.
 
 ## Estado
-A página `/campanha/passageiros` destaca o app do passageiro e deixa o WhatsApp como alternativa. O app publicado abre e cota viagem. Corridas comerciais continuam desligadas.
+A campanha de passageiros leva só ao app `/passageiro/`. O WhatsApp ficou como link discreto de dúvidas. A campanha de motoristas leva à inscrição `/motorista/inscricao/`. Pedido por WhatsApp continua desligado.
 
 ## Testes
-Página de campanha conferida em celular. App publicado: Rodoviária → Shopping Panambi, cotação R$ 5,18, sem botão de pedir corrida.
+Páginas de campanha conferidas em celular. App do passageiro e inscrição do motorista abrem no serviço publicado.
 
 ## Próxima ação
 Mesclar em `nave-whatsapp-mvp` e `main`. Não alterar Render nem o banco.

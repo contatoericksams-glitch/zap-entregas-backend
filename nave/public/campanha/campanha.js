@@ -81,7 +81,7 @@
     }
     const whatsapp = document.querySelector("[data-whatsapp]");
     if (whatsapp && config.whatsapp) {
-      const text = encodeURIComponent("Oi! Quero pedir uma viagem na NAVE.");
+      const text = encodeURIComponent("Oi! Tenho uma dúvida sobre a NAVE.");
       whatsapp.href = "https://wa.me/" + config.whatsapp + "?text=" + text;
       whatsapp.hidden = false;
     }
