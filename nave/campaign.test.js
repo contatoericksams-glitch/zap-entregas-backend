@@ -37,4 +37,10 @@ test("páginas de campanha existem e não trazem ID fixo", () => {
   assert.match(driver, /\/motorista\/inscricao\//);
   assert.match(passenger, /\/passageiro\//);
   assert.match(passenger, /data-whatsapp/);
+  assert.match(passenger, /data-track="passenger_app"/);
+  assert.match(passenger, /ou chame no WhatsApp/);
+  const script = fs.readFileSync(path.join(__dirname, "public", "campanha", "campanha.js"), "utf8");
+  assert.match(script, /passenger_app|data-track/);
+  assert.match(script, /trackCustom/);
+  assert.match(script, /gtag\("event"/);
 });
