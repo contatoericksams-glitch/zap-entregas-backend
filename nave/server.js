@@ -8,6 +8,7 @@ const { createDriverPilot } = require("./driver_pilot");
 const {liveAiIntakeConfigured}=require("./live-ai-intake");
 const {googleRouteConfigured}=require("./google-route");
 const {mountPassengerPlaces}=require("./passenger-places");
+const {mountCampaign}=require("./campaign");
 const { createFullAiPilot, aiPilotConfigured } = require("./full-ai-pilot");
 
 const { mountCommercialDriver } = require("./commercial-driver");
@@ -25,6 +26,7 @@ app.use(express.static(path.join(__dirname, "public"), { extensions: ["html"], i
 // entry explicitly so the installed app start_url and offline shell work.
 app.get(/^\/passageiro$/, (_req,res)=>res.redirect(308,"/passageiro/"));
 app.get(/^\/passageiro\/$/, (_req,res)=>res.sendFile(path.join(__dirname,"public","passageiro","index.html")));
+mountCampaign(app);
 const config = {
   port: Number(process.env.PORT || 3000),
   verifyToken: process.env.WA_VERIFY_TOKEN || "",
