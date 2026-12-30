@@ -9,6 +9,7 @@ const { publicPlaceSearch, addressQuery, publicQuery, reverseGeocode, googlePlac
 const {intakeText,publicNameAllowed,recoveryAddress,composeDistrict}=require("./live-address-intake");
 const {createLiveAiIntake,greetingKind,smallTalk}=require("./live-ai-intake");
 const {createGoogleRouteClient,googleRouteConfigured}=require("./google-route");
+const {commercialQuoteEligible}=require("./commercial-quote");
 const { createHash } = require("node:crypto");
 const locks = new Map();
 const googleCredit="\nFonte: Google Maps";
@@ -589,14 +590,21 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
         return "⚠️ A rota encontrada deu "+(route.distance/1000).toFixed(1).replace(".",",")+" km, acima do limite desta consulta. Não vou calcular tarifa. Digite *REINICIAR* para conferir o embarque e o destino.";
       }
       const cents=quoteCents(route);
-      // Only a fresh, explicitly confirmed quote can become a commercial ride.
-      const commercial = !usesGoogle && dispatchEnabled && process.env.NAVE_COMMERCIAL_DRIVER_ACCEPTANCE === "true" && paymentReady();
+      // Cotação confirmada vira corrida comercial também quando o ponto veio do Google.
+      // Coordenadas do Google continuam fora do banco; distância e tempo da tarifa ficam gravados.
+      const commercial = commercialQuoteEligible({
+        pickup, destination: point, dispatchEnabled,
+        driverAcceptance: process.env.NAVE_COMMERCIAL_DRIVER_ACCEPTANCE === "true",
+        paymentReady: paymentReady(),
+      });
+      const quoteUntil=new Date(Date.now()+10*60*1000).toISOString();
       errorCheck(await supabase.from("nave_wa_ride_requests").update({
         [phase+"_confirmed_at"]:new Date().toISOString(),
-        route_distance_m:usesGoogle?null:route.distance,route_duration_s:usesGoogle?null:route.duration,
-        ...(usesGoogle?{[phase+"_google_confirmed_id"]:previous.placeId??null,google_quote_until:new Date(Date.now()+10*60*1000).toISOString(),commercial_quote_until:null}:{}),
+        route_distance_m:(usesGoogle&&!commercial)?null:route.distance,
+        route_duration_s:(usesGoogle&&!commercial)?null:route.duration,
+        ...(usesGoogle?{[phase+"_google_confirmed_id"]:previous.placeId??null,google_quote_until:quoteUntil,commercial_quote_until:null}:{}),
         fare_quote_cents:cents,quote_is_test_only:true,
-        ...(commercial?{commercial_quote_until:new Date(Date.now()+10*60*1000).toISOString()}:{}),
+        ...(commercial?{commercial_quote_until:quoteUntil}:{}),
         updated_at:new Date().toISOString(),
       }).eq("id",req.id).eq("status","draft"),"save_quote_only");
       await updateState(contactId,"idle",null);
@@ -608,7 +616,7 @@ function createPassengerFlow(supabase, {resolve=locationFrom, routeFor=privateRo
       if (commercial) return {kind:"commercial_quote",text:summary+
         "\n\nEscolha o pagamento antecipado. Depois que um motorista aceitar, você recebe o link e a Nave só sai após a confirmação. Não pague diretamente ao motorista. Cotação válida por 10 minutos."+
         "\n\nToque em uma opção ou escreva PEDIR PIX "+req.id+" / PEDIR CARTAO "+req.id+
-        "\nRota: © OpenStreetMap — openstreetmap.org/copyright",
+        (usesGoogle?"\nFonte: Google Maps":"\nRota: © OpenStreetMap — openstreetmap.org/copyright"),
         buttons:[{id:"nave_book_pix_"+req.id,title:"Solicitar com Pix"},{id:"nave_book_card_"+req.id,title:"Solicitar com cartão"}]};
       return summary+
         "\n\nNenhuma corrida foi reservada, nenhum motorista foi chamado e não houve cobrança."+

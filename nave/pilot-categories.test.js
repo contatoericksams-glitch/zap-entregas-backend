@@ -67,8 +67,9 @@ test("no offer when vehicle not electric or pilot offline",async()=>{
   assert.equal(t.sent.length,0);
  }
 });
-test("passenger flow routes all four simulated categories to offer handler",()=>{
+test("passenger flow quotes the single Primeira Classe fare",()=>{
  const flow=fs.readFileSync(path.join(__dirname,"flow.js"),"utf8");
- assert.match(flow,/typeof onTestQuote === "function" && Object\.hasOwn\(categoryRates,chosen\)/);
+ assert.match(flow,/quoteCents/);
+ assert.match(flow,/Primeira Classe|primeira-classe/);
  assert.doesNotMatch(flow,/chosen === "confort"/);
 });

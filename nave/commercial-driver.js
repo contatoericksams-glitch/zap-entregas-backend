@@ -115,11 +115,9 @@ function mountCommercialDriver(app, db, env = process.env) {
     if(ride){
       ride.paymentConfirmed=Boolean(read(await timed(db.rpc("nave_prepaid_confirmed",{p_ride:ride.id}))));
       if(!ride.paymentConfirmed){ride.pickup_label=null;ride.destination_label=null;}
-      if(ride.web_passenger_id&&ride.paymentConfirmed){
-        if(ride.pickup_google_confirmed_id&&ride.destination_google_confirmed_id){
-          ride.pickupNavigation=googleNavigationLink({placeId:ride.pickup_google_confirmed_id});
-          ride.destinationNavigation=googleNavigationLink({placeId:ride.destination_google_confirmed_id});
-        }
+      if(ride.paymentConfirmed&&ride.pickup_google_confirmed_id&&ride.destination_google_confirmed_id){
+        ride.pickupNavigation=googleNavigationLink({placeId:ride.pickup_google_confirmed_id});
+        ride.destinationNavigation=googleNavigationLink({placeId:ride.destination_google_confirmed_id});
       }
       delete ride.web_passenger_id;delete ride.pickup_google_confirmed_id;delete ride.destination_google_confirmed_id;
     }
