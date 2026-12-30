@@ -56,7 +56,7 @@ function createPassengerAccount({db,env=process.env,clientFactory,now=Date.now,m
   const result=read(await timed(db.rpc("nave_bind_passenger_web_quote",{p_id:q.id,p_user:s.authUser,p_pickup:q.pickup,p_destination:q.destination,p_cents:q.cents,p_until:new Date(q.until).toISOString()})));
   if(result!==true)return {error:"cotacao"};
   const ready=await webReady(),reg=await registration(s.authUser);
-  return {quoteId:q.id,expiresAt:new Date(q.until).toISOString(),fareCents:q.cents,...reg,rideRequestAvailable:ready&&reg.profileComplete};
+  return {quoteId:q.id,expiresAt:new Date(q.until).toISOString(),fareCents:q.cents,...reg,paymentAvailable:paymentReady(),rideRequestAvailable:ready&&reg.profileComplete};
  }
  async function status(s,quoteId){
   if(!s.authUser||!uuid.test(quoteId||""))return {error:"autenticacao"};
@@ -70,9 +70,11 @@ function createPassengerAccount({db,env=process.env,clientFactory,now=Date.now,m
   const paid=read(await timed(db.rpc("nave_prepaid_confirmed",{p_ride:ride.id})))===true;
   // Checkout intentionally not exposed until web-native driver identification
   // and transactional booking are implemented; do not bypass WhatsApp proof.
-  return {status:ride.status,fareCents:q.fare_cents,paymentConfirmed:paid,checkoutAvailable:ride.status==="accepted"&&!paid&&await webReady()&&read(await timed(db.rpc("nave_identification_accepted",{p_ride:ride.id})))===true};
+  return {status:ride.status,fareCents:q.fare_cents,paymentConfirmed:paid,paymentAvailable:paymentReady(),checkoutAvailable:ride.status==="accepted"&&!paid&&paymentReady()&&await webReady()&&read(await timed(db.rpc("nave_identification_accepted",{p_ride:ride.id})))===true};
  }
-  const webReady=async()=>env.NAVE_PASSENGER_WEB_COMMERCIAL==="true"&&mp?.readyForNew()===true&&read(await timed(db.rpc("nave_web_release_ready")))===true;
+  // Pedido e despacho não dependem do pagamento. A cobrança continua atrás de mp.readyForNew().
+  const webReady=async()=>env.NAVE_PASSENGER_WEB_COMMERCIAL==="true"&&env.NAVE_COMMERCIAL_DISPATCH==="true"&&env.NAVE_COMMERCIAL_DRIVER_ACCEPTANCE==="true"&&read(await timed(db.rpc("nave_web_release_ready")))===true;
+  const paymentReady=()=>mp?.readyForNew()===true;
  async function ownedRide(s,quoteId){
   if(!s.authUser||!uuid.test(quoteId||""))return null;
   const q=read(await timed(db.from("nave_passenger_web_quotes").select("ride_id,fare_cents").eq("id",quoteId).eq("auth_user_id",s.authUser).maybeSingle()));
@@ -115,7 +117,7 @@ function createPassengerAccount({db,env=process.env,clientFactory,now=Date.now,m
  }
  async function checkout(s,quoteId){
   const r=await ownedRide(s,quoteId);
-  if(!r||!s.authEmail||r.status!=="accepted"||!await webReady())return {error:"indisponivel"};
+  if(!r||!s.authEmail||r.status!=="accepted"||!paymentReady()||!await webReady())return {error:"indisponivel"};
   return mp.webCheckout(s.authUser,r.id,s.authEmail);
  }
   async function recover(s){
