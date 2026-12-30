@@ -125,6 +125,7 @@
    if(r.profileRequired&&!r.profileAvailable)$("account-status").textContent="E-mail confirmado. O cadastro de segurança será disponibilizado assim que a NAVE concluir sua preparação. Nenhuma corrida ou cobrança foi criada.";
    else if(r.profileRequired)$("account-status").textContent="E-mail confirmado. Complete seu cadastro para solicitar sua primeira corrida.";
    else if(r.profileComplete&&!r.rideRequestAvailable)$("account-status").textContent="Cadastro concluído. A solicitação de corridas ainda não está disponível. Você já pode consultar valores.";
+   else if(r.rideRequestAvailable&&r.paymentAvailable===false)$("ride-pay-note").textContent="Escolha Pix ou cartão. Nenhuma cobrança será feita agora. O pagamento e a confirmação da viagem serão liberados em breve.";
    $("account-send").hidden=true;$("account-email").hidden=true;$("account-code-box").hidden=true;
   }catch{$("account-status").textContent="Esta consulta venceu ou não está disponível. Consulte o valor novamente.";}
  }
@@ -183,7 +184,7 @@
   if(!activeQuote||rideRefreshing||!authenticated)return;rideRefreshing=true;
   try{
    const result=await post("account/status",{session:await getSession(),quoteId:activeQuote});
-   const labels={dispatching:"Estamos buscando motoristas na sua região…",accepted:result.paymentConfirmed?"Pagamento confirmado. Aguarde sua Nave.":"Motorista aceitou. Confira os dados antes de pagar.",arriving:"A sua Nave chegou.",in_progress:"Viagem em andamento.",completed:"Viagem concluída.",expired:"O prazo terminou.",cancelled:"Corrida cancelada."};
+   const labels={dispatching:"Estamos buscando motoristas na sua região…",accepted:result.paymentConfirmed?"Pagamento confirmado. Aguarde sua Nave.":result.paymentAvailable===false?"Motorista aceitou. O pagamento e a confirmação da viagem serão liberados em breve. Nenhuma cobrança foi feita. Se o pagamento não for liberado, a reserva termina e o motorista fica livre.":"Motorista aceitou. Confira os dados antes de pagar.",arriving:"A sua Nave chegou.",in_progress:"Viagem em andamento.",completed:"Viagem concluída.",expired:result.paymentAvailable===false?"A reserva terminou porque o pagamento ainda não está liberado. Nenhuma cobrança foi feita.":"O prazo terminou.",cancelled:"Corrida cancelada."};
    $("ride-state").textContent=labels[result.status]||"Acompanhe a corrida.";
    $("ride-cancel").hidden=!["dispatching","accepted"].includes(result.status)||result.paymentConfirmed===true;
    if(result.status==="completed"){lastCompletedQuote=activeQuote;$("ride-receipt").hidden=false;}
@@ -194,7 +195,7 @@
       if(!/^data:image\/jpeg;base64,[-+/=A-Za-z0-9]+$/.test(card.photo||""))throw Error("photo");
       cardProof=card.proof??null;cardShown=true;$("driver-identity").textContent=card.name+" · "+card.vehicle+" · "+card.plate;
       $("driver-ack").disabled=true;$("driver-identification").hidden=false;
-      $("driver-photo").onload=()=>{$("driver-ack").disabled=card.acknowledged===true;if(card.acknowledged===true)$("ride-checkout").hidden=false;};$("driver-photo").onerror=()=>{hideCard();};
+      $("driver-photo").onload=()=>{$("driver-ack").disabled=card.acknowledged===true;if(card.acknowledged===true&&result.paymentAvailable!==false)$("ride-checkout").hidden=false;};$("driver-photo").onerror=()=>{hideCard();};
       $("driver-photo").src=card.photo;
      }
    }else if(result.paymentConfirmed){$("ride-checkout").hidden=true;$("checkout-link").replaceChildren();}
@@ -205,7 +206,7 @@
  setInterval(()=>{if(activeQuote&&authenticated&&!document.hidden)void refreshRide();},10000);
  $("driver-ack").addEventListener("click",async()=>{
   if(!activeQuote||!cardProof)return;
-  try{await post("account/ack",{session:await getSession(),quoteId:activeQuote,proof:cardProof});$("driver-ack").disabled=true;$("ride-checkout").hidden=false;}
+  try{await post("account/ack",{session:await getSession(),quoteId:activeQuote,proof:cardProof});$("driver-ack").disabled=true;await refreshRide();}
   catch{hideCard();$("ride-state").textContent="Atualize a identificação antes de continuar.";}
  });
  $("ride-checkout").addEventListener("click",async()=>{

@@ -1,12 +1,12 @@
 # Continuidade — zap-entregas-backend
 
-Atualização: 2026-12-30. Branch `cursor/nave-campanha-apps-b281`.
+Atualização: 2026-12-30. Branch `cursor/nave-pedido-sem-pagamento-b281`.
 
 ## Estado
-A campanha de passageiros leva só ao app `/passageiro/`. O WhatsApp ficou como link discreto de dúvidas. A campanha de motoristas leva à inscrição `/motorista/inscricao/`. Pedido por WhatsApp continua desligado.
+O pedido pelo app do passageiro pode buscar motorista sem liberar cobrança. O pagamento continua desligado. Reserva aceita e não paga expira em 10 minutos e libera o motorista.
 
 ## Testes
-Páginas de campanha conferidas em celular. App do passageiro e inscrição do motorista abrem no serviço publicado.
+Checagens locais do portão de pedido e das contas do passageiro. Render e banco de produção não foram alterados.
 
 ## Próxima ação
-Mesclar em `nave-whatsapp-mvp` e `main`. Não alterar Render nem o banco.
+Mesclar em `nave-whatsapp-mvp` e `main`. Eric aplica as variáveis e o SQL de liberação.
