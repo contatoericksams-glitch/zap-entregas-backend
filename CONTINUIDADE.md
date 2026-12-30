@@ -3,10 +3,10 @@
 Atualização: 2026-12-30. `main` sincronizada com `nave-whatsapp-mvp`.
 
 ## Estado
-A campanha de passageiros leva só ao app. O WhatsApp ficou como dúvida. A campanha de motoristas leva à inscrição. Pedido por WhatsApp continua desligado.
+O app do passageiro pode buscar motorista sem cobrança. O pagamento continua desligado. Reserva aceita e não paga expira e libera o motorista.
 
 ## Publicação
-O serviço da NAVE publica a partir de `nave-whatsapp-mvp`. Render e banco não foram alterados neste passo.
+O serviço da NAVE publica a partir de `nave-whatsapp-mvp`. Render e banco não foram alterados.
 
 ## Próxima ação
-Conferir as páginas de campanha depois do auto-deploy.
+Eric liga as variáveis e o SQL de liberação depois do deploy.

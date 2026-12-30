@@ -105,7 +105,7 @@ function render() {
   const canShare = model.tripGpsEnabled && ride?.status === "in_progress";
   $("trip-gps").hidden = !canShare;
   if (gpsRide && (!canShare || gpsRide!==ride.id)) stopTripGps();
-  $("ride-status").textContent = ride ? ({accepted:ride.paymentConfirmed?"Pagamento confirmado. Vá ao embarque.":"Reserva aguardando pagamento. Não saia ainda.",arriving:"Chegada registrada. Confirme o local com o passageiro.",in_progress:"Viagem iniciada."})[ride.status] || "" : "";
+  $("ride-status").textContent = ride ? ({accepted:ride.paymentConfirmed?"Pagamento confirmado. Vá ao embarque.":model.paymentAvailable===false?"Reserva feita. O pagamento ainda não está liberado. Não saia. Se o pagamento não for confirmado, a reserva termina e você fica livre.":"Reserva aguardando pagamento. Não saia ainda.",arriving:"Chegada registrada. Confirme o local com o passageiro.",in_progress:"Viagem iniciada."})[ride.status] || "" : "";
   $("pickup").textContent = ride?.pickup_label ?? "";
   $("destination").textContent = ride?.destination_label ?? "";
   $("fare").textContent = ride ? price(ride.fare_quote_cents) : "";
