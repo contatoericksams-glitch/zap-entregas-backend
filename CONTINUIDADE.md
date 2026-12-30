@@ -1,12 +1,12 @@
 # Continuidade — zap-entregas-backend
 
-Atualização: 2026-12-30. Branch `cursor/nave-lancamento-b281`.
+Atualização: 2026-12-30. Branch `cursor/nave-campanha-passageiro-b281`.
 
 ## Estado
-Preparação de lançamento: cadastro do passageiro separado da corrida, confirmação inline do convite na Central e páginas de campanha. Flags comerciais permanecem desligadas.
+A página `/campanha/passageiros` destaca o app do passageiro e deixa o WhatsApp como alternativa. O app publicado abre e cota viagem. Corridas comerciais continuam desligadas.
 
 ## Testes
-Testes locais de unidade e campanha. Páginas conferidas em viewport de celular. Sem migração em produção e sem alteração no Render.
+Página de campanha conferida em celular. App publicado: Rodoviária → Shopping Panambi, cotação R$ 5,18, sem botão de pedir corrida.
 
 ## Próxima ação
-Revisar e mesclar. Aplicar as migrações listadas em `nave/LANCAMENTO.md` somente depois da revisão.
+Mesclar em `nave-whatsapp-mvp` e `main`. Não alterar Render nem o banco.
