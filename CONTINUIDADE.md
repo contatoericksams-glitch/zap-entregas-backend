@@ -1,25 +1,12 @@
 # Continuidade — zap-entregas-backend
 
-<<<<<<< HEAD
-Atualização: 2026-12-10. Registro inicial de continuidade, não homologação técnica.
-
-## Estado conhecido
-Repositório público. Verificar código, documentação e histórico antes de retomar. Não incluir informações privadas, detalhes de infraestrutura interna, credenciais ou decisões comerciais não públicas.
-
-## Próxima ação
-Ler README.md e documentação existente, conferir branch, commits, código, testes e infraestrutura autorizada. Identificar pendências reais antes de modificar qualquer sistema.
-
-## Registro obrigatório após cada etapa
-Data, versão, branch/commit, alterações, evidências dos testes, situação de publicação, bloqueios e próxima ação. Diferenciar autorizado, implementado, testado e publicado. Nunca incluir segredos ou dados pessoais. Consultar AGENTS.md quando disponível.
-=======
-Atualização: 2026-12-30. Branch `cursor/nave-lancamento-b281`.
+Atualização: 2026-12-30. A `main` passa a conter o código da NAVE usado em `nave-whatsapp-mvp`.
 
 ## Estado
-Preparação de lançamento: cadastro do passageiro separado da corrida, confirmação inline do convite na Central e páginas de campanha. Flags comerciais permanecem desligadas.
+O serviço publicado da NAVE continua em `nave-whatsapp-backend`. As flags de corrida e pagamento permanecem desligadas. As páginas de campanha estão em `/campanha/motoristas` e `/campanha/passageiros`.
 
-## Testes
-Testes locais de unidade e campanha. Páginas conferidas em viewport de celular. Sem migração em produção e sem alteração no Render.
+## Publicação
+Código mesclado no repositório. Render e Supabase de produção não foram alterados por este trabalho. Migrações pendentes estão em `nave/LANCAMENTO.md`.
 
 ## Próxima ação
-Revisar e mesclar. Aplicar as migrações listadas em `nave/LANCAMENTO.md` somente depois da revisão.
->>>>>>> origin/nave-whatsapp-mvp
+Aplicar as migrações ainda ausentes, publicar o serviço da NAVE e só então ligar as flags comerciais.
