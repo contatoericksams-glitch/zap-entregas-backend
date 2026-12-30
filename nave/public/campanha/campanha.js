@@ -30,6 +30,39 @@
     document.head.append(script);
   }
 
+  const pending = [];
+  let tagsReady = false;
+  let googleReady = false;
+  let metaReady = false;
+
+  function campaignPayload(name) {
+    const payload = { event_category: "campanha", event_label: name };
+    for (const key of keys) if (stored[key]) payload[key] = stored[key];
+    return payload;
+  }
+
+  function sendTrack(name) {
+    const payload = campaignPayload(name);
+    if (googleReady && typeof window.gtag === "function") window.gtag("event", name, payload);
+    if (metaReady && typeof window.fbq === "function") window.fbq("trackCustom", name, payload);
+  }
+
+  function track(name) {
+    if (!tagsReady) { pending.push(name); return; }
+    sendTrack(name);
+  }
+
+  for (const link of document.querySelectorAll("[data-track]")) {
+    link.addEventListener("click", (event) => {
+      const name = link.getAttribute("data-track");
+      if (!name || !link.href) return;
+      event.preventDefault();
+      track(name);
+      const href = link.href;
+      setTimeout(() => { location.href = href; }, 300);
+    });
+  }
+
   fetch("/campanha/config", { cache: "no-store" }).then((response) => response.json()).then((config) => {
     if (config.googleAdsId) {
       loadScript("https://www.googletagmanager.com/gtag/js?id=" + encodeURIComponent(config.googleAdsId));
@@ -37,18 +70,22 @@
       window.gtag = function gtag(){ window.dataLayer.push(arguments); };
       window.gtag("js", new Date());
       window.gtag("config", config.googleAdsId);
+      googleReady = true;
     }
     if (config.metaPixelId) {
       loadScript("https://connect.facebook.net/en_US/fbevents.js");
       window.fbq = window.fbq || function fbq(){ (window.fbq.q = window.fbq.q || []).push(arguments); };
       window.fbq("init", config.metaPixelId);
       window.fbq("track", "PageView");
+      metaReady = true;
     }
     const whatsapp = document.querySelector("[data-whatsapp]");
     if (whatsapp && config.whatsapp) {
-      const text = encodeURIComponent("Oi! Quero pedir uma viagem na NAVE.");
+      const text = encodeURIComponent("Oi! Tenho uma dúvida sobre a NAVE.");
       whatsapp.href = "https://wa.me/" + config.whatsapp + "?text=" + text;
       whatsapp.hidden = false;
     }
-  }).catch(() => {});
+    tagsReady = true;
+    while (pending.length) sendTrack(pending.shift());
+  }).catch(() => { tagsReady = true; });
 })();
