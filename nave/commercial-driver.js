@@ -123,7 +123,7 @@ function mountCommercialDriver(app, db, env = process.env) {
     }
     const webConsentEnabled=env.NAVE_PASSENGER_WEB_COMMERCIAL==="true";
     const photoConsent=webConsentEnabled?Boolean(read(await timed(db.from("nave_web_driver_photo_consent").select("driver_id").eq("driver_id",id).maybeSingle()))):false;
-    return res.json({webConsentEnabled,photoConsent,tripGpsEnabled:env.NAVE_COMMERCIAL_TRIP_GPS === "true",dispatchEnabled:env.NAVE_COMMERCIAL_DISPATCH === 'true',driverCode:p.driver_code,vehicles:read(vehicleRows),offers:read(offerRows),ride});
+    return res.json({webConsentEnabled,photoConsent,paymentAvailable:env.NAVE_MP_PAYMENTS==="true"&&env.NAVE_MP_ALLOW_CARD==="true"&&env.NAVE_COMMERCIAL_DISPATCH==="true",tripGpsEnabled:env.NAVE_COMMERCIAL_TRIP_GPS === "true",dispatchEnabled:env.NAVE_COMMERCIAL_DISPATCH === 'true',driverCode:p.driver_code,vehicles:read(vehicleRows),offers:read(offerRows),ride});
   }));
 
   app.post("/api/motorista/consentimento-foto-web",protect(async(req,res,id)=>{
