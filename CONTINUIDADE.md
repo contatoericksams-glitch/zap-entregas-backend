@@ -1,12 +1,12 @@
 # Continuidade — zap-entregas-backend
 
-Atualização: 2026-12-10. Registro inicial de continuidade, não homologação técnica.
+Atualização: 2026-12-30. A `main` passa a conter o código da NAVE usado em `nave-whatsapp-mvp`.
 
-## Estado conhecido
-Repositório público. Verificar código, documentação e histórico antes de retomar. Não incluir informações privadas, detalhes de infraestrutura interna, credenciais ou decisões comerciais não públicas.
+## Estado
+O serviço publicado da NAVE continua em `nave-whatsapp-backend`. As flags de corrida e pagamento permanecem desligadas. As páginas de campanha estão em `/campanha/motoristas` e `/campanha/passageiros`.
+
+## Publicação
+Código mesclado no repositório. Render e Supabase de produção não foram alterados por este trabalho. Migrações pendentes estão em `nave/LANCAMENTO.md`.
 
 ## Próxima ação
-Ler README.md e documentação existente, conferir branch, commits, código, testes e infraestrutura autorizada. Identificar pendências reais antes de modificar qualquer sistema.
-
-## Registro obrigatório após cada etapa
-Data, versão, branch/commit, alterações, evidências dos testes, situação de publicação, bloqueios e próxima ação. Diferenciar autorizado, implementado, testado e publicado. Nunca incluir segredos ou dados pessoais. Consultar AGENTS.md quando disponível.
+Aplicar as migrações ainda ausentes, publicar o serviço da NAVE e só então ligar as flags comerciais.

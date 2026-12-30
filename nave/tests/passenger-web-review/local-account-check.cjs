@@ -1,0 +1,17 @@
+const assert=require("node:assert/strict");
+const {createPassengerAccount}=require("../../passenger-account");
+const uid="00000000-1111-2222-3333-444444444444",qid="10000000-1111-2222-3333-444444444444";
+let calls=[],reserves=[],bound=null,t=Date.now();
+const db={rpc(name,args){reserves.push({name,args});return {abortSignal:async()=>({data:name==="nave_bind_passenger_web_quote"?(bound=args,true):name==="nave_prepaid_confirmed"?false:true,error:null})}},from(name){let filters={};return {upsert(data){assert.equal(name,"nave_passenger_web_accounts");assert.deepEqual(data,{auth_user_id:uid});return this},select(){return this},eq(k,v){filters[k]=v;return this},maybeSingle(){return this},async abortSignal(){if(name==="nave_passenger_web_quotes")return {data:filters.auth_user_id===uid&&bound?{id:qid,fare_cents:1090,expires_at:bound.p_until,ride_id:null}:null,error:null};return {data:null,error:null}}}}};
+const factory=()=>({auth:{signInWithOtp:async(a)=>{calls.push(a);return {}},verifyOtp:async(a)=>{calls.push(a);return a.token==="123456"?{data:{user:{id:uid,email:a.email,email_confirmed_at:new Date().toISOString()}}}:{error:true}}}});
+const env={NAVE_PASSENGER_ACCOUNT:"true",SUPABASE_URL:"https://fixture.supabase.co",NAVE_SUPABASE_AUTH_HOST:"fixture.supabase.co",SUPABASE_ANON_KEY:"synthetic",META_APP_SECRET:"x".repeat(32)};
+(async()=>{const a=createPassengerAccount({db,env,clientFactory:factory,now:()=>t});assert.equal(a.configured,true);
+const s={fields:{pickup:{verified:{revision:"p"}},destination:{verified:{revision:"d"}}},quote:{id:qid,until:t+600000,pickup:"fixture-pickup",destination:"fixture-destination",pickupRevision:"p",destinationRevision:"d",cents:1090}};
+assert.equal((await a.bind(s,qid)).error,"autenticacao");assert.equal((await a.send(s,"fixture@example.test")).sent,true);assert.equal((await a.send(s,"fixture@example.test")).error,"limite");
+assert.equal((await a.verify(s,"000000")).error,"codigo");assert.equal((await a.verify(s,"123456")).authenticated,true);
+assert.equal((await a.bind(s,qid)).fareCents,1090);assert.equal(bound.p_pickup,"fixture-pickup");assert.equal(bound.p_user,uid);assert.equal(Object.keys(bound).sort().join(","),"p_cents,p_destination,p_id,p_pickup,p_until,p_user");assert.equal((await a.status(s,qid)).status,"quote_ready");
+assert.equal((await a.status({...s,authUser:"20000000-1111-2222-3333-444444444444"},qid)).error,"nao_encontrado");
+s.fields.pickup.verified.revision="new";assert.equal((await a.bind(s,qid)).error,"cotacao");t+=601000;assert.equal((await a.status(s,qid)).status,"expired");
+assert.ok(reserves.filter(x=>x.name==="nave_reserve_passenger_otp").every(x=>/^[a-f0-9]{64}$/.test(x.args.p_bucket)));
+console.log("PASS: OTP fake provider, throttling, anonymous denial, verified owner, server-owned fare/IDs, quote expiry/edit, foreign quote denied, no ride or payment.");
+})().catch(e=>{console.error(e);process.exitCode=1});
