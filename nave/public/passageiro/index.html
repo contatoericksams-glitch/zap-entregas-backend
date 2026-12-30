@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#08111f"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>NAVE | Passageiro</title><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png"><link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
+</head><body>
+<header class="top"><a href="/passageiro/" aria-label="NAVE, página inicial" class="wordmark"><span class="lightning">ϟ</span> NAVE<span class="subbrand">MOBILIDADE</span></a><button id="open-account" hidden type="button" class="install">Minha conta</button><button id="install" class="install" type="button">Instalar app</button></header>
+<main>
+<section class="hero">
+<div class="eyebrow"><span class="dot"></span> PRIMEIRA CLASSE</div>
+<h1>Para onde<br>vamos hoje?</h1>
+<p>Planeje sua próxima viagem.</p>
+</section>
+<section class="planner" aria-label="Planejar viagem">
+<div class="section-title"><span>Seu itinerário</span><span class="badge">Toledo e região</span></div>
+<div class="fields">
+<div class="timeline" aria-hidden="true"><span></span><i></i><b></b></div>
+<div class="field" data-field="pickup">
+<label for="pickup">De onde você sai?</label>
+<div class="input-line"><input id="pickup" type="search" role="combobox" aria-autocomplete="list" aria-controls="pickup-options" aria-expanded="false" autocomplete="off" autocapitalize="sentences" spellcheck="false" maxlength="100" placeholder="Rua, número ou local"><button class="clear" data-clear="pickup" type="button" aria-label="Limpar embarque" hidden>×</button></div>
+<div id="pickup-options" role="listbox" class="options" aria-label="Sugestões de embarque" hidden></div><div class="field-status" id="pickup-status" role="status" aria-live="polite"></div>
+<div class="credit" translate="no">Google Maps</div>
+</div>
+<div class="field" data-field="destination">
+<label for="destination">Para onde você vai?</label>
+<div class="input-line"><input id="destination" type="search" role="combobox" aria-autocomplete="list" aria-controls="destination-options" aria-expanded="false" autocomplete="off" autocapitalize="sentences" spellcheck="false" maxlength="100" placeholder="Digite o destino"><button class="clear" data-clear="destination" type="button" aria-label="Limpar destino" hidden>×</button></div>
+<div id="destination-options" role="listbox" class="options" aria-label="Sugestões de destino" hidden></div><div class="field-status" id="destination-status" role="status" aria-live="polite"></div>
+<div class="credit" translate="no">Google Maps</div>
+</div>
+</div>
+<button id="quote" type="button" class="primary" disabled>Consultar valor <span aria-hidden="true">→</span></button>
+<p class="hint" id="hint">Selecione os dois endereços nas sugestões.</p>
+<div id="notice" role="status" aria-live="polite"></div>
+</section>
+<section id="result" class="result" aria-label="Resumo da viagem" hidden>
+<div class="result-top"><span>PRIMEIRA CLASSE</span><span translate="no">Google Maps</span></div>
+<div class="price" id="price"></div><p id="metrics"></p>
+<p class="operational">Por enquanto, você pode consultar o valor da viagem. A solicitação de corridas será liberada quando a operação estiver disponível.</p>
+</section>
+<section id="account-box" class="result" hidden>
+<h2>Identifique-se</h2><p>Confirme seu e-mail para vincular consultas e acompanhar suas corridas na NAVE.</p>
+<label for="account-email">Seu e-mail</label><div class="input-line"><input type="email" id="account-email" autocomplete="email" maxlength="254" placeholder="nome@exemplo.com"></div>
+<button id="account-send" type="button" class="primary">Enviar código</button>
+<div id="account-code-box" hidden><label for="account-code">Código recebido no e-mail</label><div class="input-line"><input id="account-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></div><button id="account-verify" type="button" class="primary">Confirmar e-mail</button></div>
+<p id="account-status" role="status" aria-live="polite"></p><button id="account-logout" type="button" class="install" hidden>Sair da conta</button>
+<form id="passenger-profile" hidden><h3>Cadastro para solicitar sua primeira corrida</h3><p>Para segurança do motorista, prevenção e apuração de incidentes e suporte, solicitamos estes dados antes de procurar um motorista. A consulta de valor continua livre. O e-mail é confirmado; os dados declarados e a foto não verificam sua identidade.</p>
+<label for="profile-name">Nome completo</label><input id="profile-name" autocomplete="name" maxlength="120" required>
+<label for="profile-address">Endereço residencial completo informado por você</label><textarea id="profile-address" autocomplete="street-address" maxlength="350" rows="3" required></textarea>
+<label for="profile-cpf">CPF</label><input id="profile-cpf" inputmode="numeric" autocomplete="off" maxlength="18" required>
+<label for="profile-selfie">Sua foto (selfie)</label><input id="profile-selfie" type="file" accept="image/jpeg,image/png" capture="user" required>
+<p>Os dados ficam em armazenamento privado, não são enviados ao motorista e não usamos reconhecimento facial ou biometria. O cadastro será mantido durante sua utilização da NAVE e poderá ser eliminado após 12 meses sem uso, salvo retenção necessária por lei ou incidente. Consulte a <a href="/privacidade.html">política de privacidade</a> e use o canal nela indicado para solicitar acesso, atualização ou eliminação. O cadastro é condição para solicitar a corrida, não para consultar valores.</p>
+<label><input id="profile-ack" type="checkbox" required> Li estas informações e confirmo que os dados informados são meus.</label>
+<button id="profile-save" type="submit" class="primary">Salvar cadastro</button>
+<p id="profile-status" role="status" aria-live="polite"></p></form>
+<div id="ride-actions" hidden><h3>Solicitar corrida</h3><p>Escolha Pix antecipado ou cartão. O pagamento será solicitado somente depois que um motorista aceitar.</p>
+<button id="ride-pix" type="button" class="primary">Solicitar com Pix</button><button id="ride-card-pay" type="button" class="primary">Solicitar com cartão</button></div>
+<div id="ride-live" hidden><p id="ride-state" role="status" aria-live="polite"></p><button id="ride-refresh" type="button" class="install">Atualizar corrida</button><button id="ride-cancel" type="button" class="install" hidden>Cancelar corrida</button><button id="ride-receipt" type="button" class="install" hidden>Ver recibo</button><pre id="receipt-text" hidden></pre><button id="receipt-download" type="button" class="install" hidden>Baixar recibo</button></div>
+<div id="driver-identification" hidden><h3>Sua Nave foi reservada</h3><img id="driver-photo" alt="Foto do motorista aprovado" width="160" height="160" decoding="async"><p id="driver-identity"></p><button id="driver-ack" type="button" class="primary" disabled>Conferi os dados do motorista</button><button id="ride-checkout" type="button" class="primary" hidden>Continuar para pagamento</button><p id="checkout-link"></p></div>
+</section>
+<section id="install-guide" class="guide" hidden aria-live="polite"><h2>Leve a NAVE com você</h2><p id="install-instructions"></p><button id="close-guide" type="button">Entendi</button></section>
+<div class="support"><h2>A sua Nave chegou.</h2><p>Mobilidade elétrica, pensada para você.</p></div>
+</main>
+<footer><a href="/privacidade.html">Privacidade da NAVE</a><span>·</span><a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Privacidade Google</a><span>·</span><a href="https://maps.google.com/help/terms_maps/" target="_blank" rel="noopener noreferrer">Termos do Google Maps</a><p>As palavras digitadas para encontrar endereços são enviadas ao Google Maps. Não guardamos o conteúdo da busca para consultar o valor e não exigimos login nessa etapa. Ao acessar sua conta, usamos seu e-mail para verificar a identidade. Ao solicitar o pagamento, o e-mail é encaminhado ao Mercado Pago; o recibo reúne o valor confirmado e o trajeto GPS registrado pelo motorista.</p></footer>
+</body></html>

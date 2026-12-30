@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="pt-BR"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#081629">
+<title>NAVE | Motorista</title>
+<link rel="manifest" href="/motorista-assets/app.webmanifest">
+<link rel="icon" href="/motorista-assets/nave-192.svg">
+<link rel="stylesheet" href="/motorista-assets/app.css?v=6">
+<script defer src="/motorista-assets/app.js?v=10"></script>
+</head><body><main>
+<header><p class="brand">NAVE <span>PRIMEIRA CLASSE</span></p><h1>Painel do motorista</h1></header>
+<p id="message" role="status" aria-live="polite"></p>
+<form id="pin-login" class="card" method="post" hidden>
+<h2 id="pin-title">Entrar no meu cadastro</h2>
+<p id="pin-guide">Acompanhe os documentos e complete o que falta. Se é seu primeiro acesso com CPF, informe o seu CPF para vinculá-lo ao cadastro já ativado neste aparelho.</p>
+<label for="pin-cpf">CPF <input id="pin-cpf" type="text" inputmode="numeric" autocomplete="off" placeholder="000.000.000-00" maxlength="14" required></label>
+<label for="pin-value" class="password-label">PIN de 4 dígitos</label>
+<div class="password-field"><input id="pin-value" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required>
+<button type="button" class="password-toggle" aria-label="Mostrar PIN" aria-controls="pin-value" aria-pressed="false"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/><path class="eye-slash" d="m4 4 16 16"/></svg></button></div>
+<label id="pin-confirm-wrap" hidden>Confirmar PIN <input id="pin-confirm" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off"></label>
+<button id="pin-enter" type="submit">Entrar</button>
+<p><a href="/motorista/inscricao/">Ainda não criei meu PIN</a></p>
+<details><summary>Troquei de aparelho / Recuperar acesso</summary><p>Se esqueceu o PIN, informou um CPF incorreto no primeiro acesso ou trocou de aparelho, solicite a recuperação à Central NAVE. A equipe precisa conferir sua identidade independentemente antes de liberar outro dispositivo. Não envie seu PIN, senha ou documentos por mensagem.</p><p>Se nunca criou o PIN ou está aguardando autorização, abra <a href="/motorista/inscricao/">sua inscrição neste mesmo navegador</a>. Não faça outro cadastro.</p></details>
+</form>
+<form id="login" class="card" method="post">
+<h2>Entrar</h2><p>Use o cadastro aprovado pela central.</p>
+<label>E-mail <input id="email" type="email" autocomplete="username" maxlength="254" required></label>
+<label for="password" class="password-label">Senha</label>
+<div class="password-field"><input id="password" type="password" autocomplete="current-password" required>
+<button type="button" class="password-toggle" aria-label="Mostrar senha" aria-controls="password" aria-pressed="false">
+<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/><path class="eye-slash" d="m4 4 16 16"/></svg>
+</button></div>
+<button id="enter" type="submit">Entrar</button>
+<button id="forgot" class="quiet" type="button">Esqueci minha senha</button>
+</form>
+<form id="recover" class="card" method="post" hidden>
+<h2>Recuperar senha</h2><p>Use o e-mail do cadastro. Abra o link no mesmo navegador em que pediu a recuperação.</p>
+<label>E-mail <input id="recover-email" type="email" autocomplete="email" maxlength="254" required></label>
+<button type="submit">Enviar link</button> <button class="quiet" type="button" id="recover-back">Voltar</button>
+</form>
+<form id="reset" class="card" method="post" hidden>
+<h2>Escolher nova senha</h2>
+<label for="new-password" class="password-label">Nova senha</label>
+<div class="password-field"><input id="new-password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required>
+<button type="button" class="password-toggle" aria-label="Mostrar nova senha" aria-controls="new-password" aria-pressed="false">
+<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/><path class="eye-slash" d="m4 4 16 16"/></svg>
+</button></div>
+<label for="confirm-password" class="password-label">Confirmar nova senha</label>
+<div class="password-field"><input id="confirm-password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required>
+<button type="button" class="password-toggle" aria-label="Mostrar confirmação da senha" aria-controls="confirm-password" aria-pressed="false">
+<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/><path class="eye-slash" d="m4 4 16 16"/></svg>
+</button></div>
+<button type="submit">Salvar nova senha</button> <button class="quiet" type="button" id="reset-back">Voltar</button>
+</form>
+<section id="documents" class="card" hidden aria-labelledby="documents-title">
+<div class="bar"><h2 id="documents-title">Documentos do motorista</h2>
+<button id="docs-logout" type="button" class="quiet">Sair</button></div>
+<p id="docs-state" role="status" aria-live="polite"></p>
+<h3>1. Cadastro inicial</h3><p>Envie seus documentos básicos em JPG, PNG ou PDF de até 5 MB. Cada arquivo é salvo assim que o envio é confirmado. Os documentos são privados.</p>
+<p id="docs-basic-progress" role="status" aria-live="polite"></p>
+<div id="docs-list"></div>
+<div id="docs-basic-received" class="docs-received" hidden><h3>Cadastro inicial recebido</h3><p>Seus documentos básicos foram recebidos. A Central fará a revisão e orientará se precisar de alguma complementação. Você pode enviar sua foto agora ou voltar depois.</p><button id="docs-continue" type="button">Enviar foto de perfil</button> <button id="docs-later" type="button" class="quiet">Sair e continuar depois</button></div>
+<details id="docs-before-rides" class="docs-before" hidden><summary><span id="docs-extra-heading">2. Foto de perfil</span> <span id="docs-extra-progress"></span></summary><p id="docs-extra-intro">Foto de perfil: somente JPG ou PNG. Após aprovada, identifica você ao passageiro quando aceitar uma corrida. A Central orientará qualquer requisito complementar antes de liberar corridas.</p><div id="docs-extra-list"></div></details>
+<button id="docs-refresh" class="quiet" type="button">Atualizar situação</button>
+</section>
+<section id="panel" hidden>
+<div class="bar"><span id="driver"></span><button id="logout" class="quiet" type="button">Sair</button></div>
+<section id="active" class="card" hidden aria-labelledby="active-title">
+<h2 id="active-title">Corrida em andamento</h2><p id="ride-status"></p>
+<dl><dt>Embarque</dt><dd id="pickup"></dd><dt>Destino</dt><dd id="destination"></dd><dt>Valor</dt><dd id="fare"></dd></dl><div id="ride-action"></div><div id="trip-gps" hidden><p id="trip-gps-status" aria-live="polite"></p><button id="trip-gps-button" class="quiet" type="button">Compartilhar trajeto</button></div>
+</section>
+<section class="card" aria-labelledby="offers-title">
+<div class="bar"><h2 id="offers-title">Ofertas de corrida</h2><button id="refresh" class="quiet" type="button">Atualizar</button></div>
+<p>Confira as ofertas apenas com o veículo parado.</p>
+<label>Veículo <select id="vehicles"></select></label>
+<div id="availability"></div><div id="web-photo-consent" hidden><p>Sua foto de perfil aprovada, nome e placa serão mostrados apenas ao passageiro da corrida que você aceitar no app. Você pode revogar esta autorização.</p><button id="web-photo-consent-button" type="button" class="quiet">Autorizar identificação no app</button></div><p id="empty"></p><ul id="offers"></ul>
+</section></section></main></body></html>

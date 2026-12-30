@@ -1,0 +1,6 @@
+# Painel do motorista da NAVE
+Entrada em produção: /motorista/. O painel não usa contas, ofertas ou valores da demo. Endereços ficam disponíveis somente para o motorista que aceitou.
+
+Publicação do painel: configure a chave pública do mesmo Supabase (`SUPABASE_PUBLISHABLE_KEY`) e o host esperado em `NAVE_SUPABASE_AUTH_HOST`; habilite `NAVE_COMMERCIAL_DRIVER_ACCEPTANCE`; mantenha `NAVE_COMMERCIAL_DISPATCH=false` enquanto não puder operar. Não substitua nem exponha a chave de serviço.
+
+Antes de habilitar o despacho: aplicar as migrações de busca, aceite e despacho na ordem; confirmar o credenciamento para a área de circulação, tarifa, operação Pix e cadastro de motorista e veículo aprovados. Confirmar o fluxo exigido de recibo e rastreamento. Nenhum Pix é cobrado automaticamente. Ofertas válidas por dois minutos, apenas para motoristas que se sinalizaram disponíveis. O serviço envia avisos do aceite e da chegada pelo WhatsApp oficial; a fila tenta reenviar falhas durante a janela da corrida. Uma resposta ambígua da API pode causar repetição do aviso. As ofertas só são atualizadas com o painel aberto; não há push de segundo plano nem rastreamento nesta entrega. Não ativar busca ao vivo do Google sem confirmar Geocoding e restrições da chave no Render.
