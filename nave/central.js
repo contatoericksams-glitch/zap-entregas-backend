@@ -1,11 +1,12 @@
 "use strict";
 const path=require("node:path");
-const {createHash,randomBytes,timingSafeEqual}=require("node:crypto");
+const {createHash,randomBytes}=require("node:crypto");
 const {createClient}=require("@supabase/supabase-js");
 const {createPassengerIncident}=require("./passenger-incident");
 const {saoPauloDay}=require("./zero-fee");
 const ORIGIN="https://nave-whatsapp-backend.onrender.com";
 const COOKIE="__Host-nave-central";
+const OTP_COOKIE="__Host-nave-central-otp";
 const RECOVERY_COOKIE="__Host-nave-central-recovery";
 const RECOVERY_URL=ORIGIN+"/central/";
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -30,7 +31,7 @@ const pageSize=30;
 
 function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
   const incident=createPassengerIncident(db,env);
-  const sessions=new Map(), attempts=new Map(), recoveryRate=new Map(), recovery=new Map();
+  const sessions=new Map(), attempts=new Map(), recoveryRate=new Map(), recovery=new Map(), challenges=new Map();
   const ready=()=>{
     try {
       const endpoint=new URL(env.SUPABASE_URL);
@@ -61,14 +62,39 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
     for(const [key,s] of sessions)if(s.expires<=now)sessions.delete(key);
     for(const map of [attempts,recoveryRate])for(const [key,a] of map)if(a.until<=now)map.delete(key);
     for(const [key,a] of recovery)if(a.until<=now)recovery.delete(key);
+    for(const [key,a] of challenges)if(a.until<=now)challenges.delete(key);
   }
   function session(req){
     const key=cookie(req);return OPAQUE.test(key||"")?sessions.get(sha(key)):null;
   }
   function remove(req,res){
-    const key=cookie(req);if(OPAQUE.test(key||""))sessions.delete(sha(key));
+    const key=cookie(req);
+    if(OPAQUE.test(key||"")){
+      const current=sessions.get(sha(key));
+      sessions.delete(sha(key));
+      if(current?.authSession)timed(db.from("nave_central_sessions").delete().eq("session_id",current.authSession)).then(()=>{},()=>{});
+    }
     res.clearCookie(COOKIE,opts);
   }
+  function jwtSessionId(token){
+    try{
+      const payload=JSON.parse(Buffer.from(String(token).split(".")[1]||"","base64url").toString("utf8"));
+      return UUID.test(payload?.session_id||"")?payload.session_id:null;
+    }catch{return null;}
+  }
+  async function audit(email,outcome){
+    try{await timed(db.from("nave_central_login_audit").insert({email_hash:sha(String(email||"").toLowerCase()),outcome}));}
+    catch{console.warn("NAVE central audit unavailable");}
+  }
+  async function adminByEmail(email){
+    const ids=read(await timed(db.from("app_administrators").select("user_id").limit(100)))||[];
+    for(const {user_id} of ids){
+      const user=read(await db.auth.admin.getUserById(user_id))?.user;
+      if(user?.email_confirmed_at&&!user.is_anonymous&&String(user.email||"").toLowerCase()===email)return user;
+    }
+    return null;
+  }
+  function otpCookie(req){return (req.get("cookie")||"").split(/;\s*/).find(s=>s.startsWith(OTP_COOKIE+"="))?.slice(OTP_COOKIE.length+1);}
   function issue(req,res,s,active){
     remove(req,res);
     const value=randomBytes(32).toString("base64url"), ttl=active?30*60*1000:5*60*1000;
@@ -90,11 +116,8 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
       if(!allowTemporary||!(await temporaryScope(s.client,s.user))){res.sendStatus(403);return null;}
       return s;
     }
-    if(finished){
-      const levels=read(await s.client.auth.mfa.getAuthenticatorAssuranceLevel());
-      if(levels?.currentLevel!=="aal2"||read(await timed(s.client.rpc("nave_is_admin")))!==true){
-        remove(req,res);res.sendStatus(403);return null;
-      }
+    if(finished&&read(await timed(s.client.rpc("nave_is_admin")))!==true){
+      remove(req,res);res.sendStatus(403);return null;
     }
     return s;
   }
@@ -212,68 +235,68 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
     }finally{if(recoveryClient)try{await recoveryClient.auth.signOut({scope:"local"});}catch{} await authCall("logout?scope=local","POST",{},token).catch(()=>{});}
   },{post:true}));
 
-  app.post("/central/api/entrar",route(async(req,res)=>{
-    const {email,password}=req.body||{};
-    if(typeof email!=="string"||email.trim().length>254||!email.includes("@")||typeof password!=="string"||!password.length||password.length>1024)return res.sendStatus(400);
-    if(sessions.size>=100||!limitLogin(email.trim()))return res.sendStatus(429);
+  app.post("/central/api/codigo",route(async(req,res)=>{
+    const email=typeof req.body?.email==="string"?req.body.email.trim().toLowerCase():"";
+    if(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return res.sendStatus(400);
+    if(sessions.size>=100||challenges.size>=100||!limitLogin(email)){
+      await audit(email,"rate_limited");
+      return res.sendStatus(429);
+    }
+    const accepted=()=>res.status(202).json({sent:true});
+    const member=await adminByEmail(email);
+    if(!member){await audit(email,"login_denied");return accepted();}
     const client=clientFactory(env.SUPABASE_URL,env.SUPABASE_PUBLISHABLE_KEY||env.SUPABASE_ANON_KEY,{
       auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
       global:{fetch:cappedFetch},
     });
-    const auth=await client.auth.signInWithPassword({email:email.trim(),password});
-    if(auth.error?.status>=500||auth.error?.status===429)return res.sendStatus(auth.error.status===429?429:503);
-    const user=auth.data?.user;
-    if(auth.error||!auth.data?.session?.access_token||!user?.email_confirmed_at||user.is_anonymous||!(await isMember(user.id)))return res.sendStatus(401);
-    const available=read(await client.auth.mfa.listFactors())?.totp||[];
-    const factors=available.filter(f=>f.status==="verified"&&UUID.test(f.id)).map(f=>({id:f.id,label:String(f.friendly_name||"Autenticador").slice(0,80)}));
-    const s={client,user:user.id,factors,enrollId:null,tries:0,busy:false};
-    if(factors.length===0&&await temporaryScope(client,user.id)){
-      s.temporary=true;issue(req,res,s,true);
-      return res.json({temporary:true});
+    const sent=await client.auth.signInWithOtp({email,options:{shouldCreateUser:false}});
+    if(sent.error?.status>=500||sent.error?.status===429)return res.sendStatus(sent.error.status===429?429:503);
+    if(sent.error){await audit(email,"login_denied");return accepted();}
+    const previous=otpCookie(req);if(OPAQUE.test(previous||""))challenges.delete(sha(previous));
+    const value=randomBytes(32).toString("base64url");
+    challenges.set(sha(value),{email,user:member.id,client,until:Date.now()+10*60*1000,tries:0});
+    res.cookie(OTP_COOKIE,value,{...opts,maxAge:10*60*1000});
+    await audit(email,"code_sent");
+    return accepted();
+  },{post:true}));
+
+  app.post("/central/api/codigo/verificar",route(async(req,res)=>{
+    const code=typeof req.body?.code==="string"?req.body.code.trim():"";
+    if(!/^\d{6}$/.test(code))return res.sendStatus(400);
+    const key=otpCookie(req), challenge=OPAQUE.test(key||"")?challenges.get(sha(key)):null;
+    if(!challenge||challenge.until<=Date.now())return res.sendStatus(401);
+    if(++challenge.tries>5){
+      challenges.delete(sha(key));res.clearCookie(OTP_COOKIE,opts);
+      await audit(challenge.email,"rate_limited");
+      return res.sendStatus(429);
     }
-    issue(req,res,s,false);
-    return res.json({factors,enrollmentRequired:factors.length===0});
+    const verified=await challenge.client.auth.verifyOtp({email:challenge.email,token:code,type:"email"});
+    const user=verified.data?.user, token=verified.data?.session?.access_token;
+    if(verified.error?.status>=500||verified.error?.status===429)return res.sendStatus(verified.error.status===429?429:503);
+    if(verified.error||!token||user?.id!==challenge.user||user.is_anonymous||!user.email_confirmed_at||String(user.email||"").toLowerCase()!==challenge.email||!(await isMember(user.id))){
+      await audit(challenge.email,"code_rejected");
+      return res.sendStatus(401);
+    }
+    const authSession=jwtSessionId(token);
+    if(!authSession)return res.sendStatus(503);
+    const expires=new Date(Date.now()+30*60*1000).toISOString();
+    const saved=await timed(db.from("nave_central_sessions").upsert({session_id:authSession,user_id:user.id,expires_at:expires},{onConflict:"session_id"}));
+    if(saved.error)return res.sendStatus(503);
+    challenges.delete(sha(key));res.clearCookie(OTP_COOKIE,opts);
+    const s={client:challenge.client,user:user.id,authSession,tries:0,busy:false};
+    if(await temporaryScope(challenge.client,user.id))s.temporary=true;
+    issue(req,res,s,true);
+    if(read(await timed(challenge.client.rpc("nave_is_admin")))!==true&&!s.temporary){
+      remove(req,res);await audit(challenge.email,"login_denied");return res.sendStatus(403);
+    }
+    await audit(challenge.email,"login_ok");
+    return res.json({authenticated:true,temporary:s.temporary===true});
   },{post:true}));
 
-  app.post("/central/api/mfa/configurar",route(async(req,res)=>{
-    const s=await check(req,res,false);if(!s)return;
-    if(s.active||s.factors.length||s.enrollId||s.busy)return res.sendStatus(409);
-    const secret=env.NAVE_CENTRAL_ENROLL_SECRET||"", input=req.body?.enrollmentCode;
-    // Only the operator with access to this separate high-entropy, Render-held secret may enroll MFA.
-    if(!OPAQUE.test(secret)||!OPAQUE.test(typeof input==="string"?input:""))return res.sendStatus(403);
-    if(++s.tries>5){remove(req,res);return res.sendStatus(429);}
-    if(!timingSafeEqual(Buffer.from(sha(input),"hex"),Buffer.from(sha(secret),"hex")))return res.sendStatus(403);
-    s.busy=true;
-    try{
-      const existing=read(await s.client.auth.mfa.listFactors())?.totp||[];
-      if(existing.some(f=>f.status==="verified"))return res.sendStatus(409);
-      const factor=read(await s.client.auth.mfa.enroll({factorType:"totp",friendlyName:"Central NAVE "+Date.now()}));
-      if(!UUID.test(factor?.id||"")||typeof factor?.totp?.secret!=="string"||!/^[A-Z2-7]{16,128}$/i.test(factor.totp.secret))return res.sendStatus(503);
-      s.enrollId=factor.id;
-      return res.json({factorId:factor.id,secret:factor.totp.secret});
-    }finally{s.busy=false;}
-  },{post:true}));
-
-  app.post("/central/api/mfa/verificar",route(async(req,res)=>{
-    const s=await check(req,res,false);if(!s)return;
-    if(s.active||s.busy)return res.sendStatus(409);
-    const {factorId,code}=req.body||{};
-    if(typeof code!=="string"||!/^\d{6}$/.test(code)||!UUID.test(factorId||"")||
-      !(factorId===s.enrollId||s.factors.some(f=>f.id===factorId)))return res.sendStatus(400);
-    if(++s.tries>6){remove(req,res);return res.sendStatus(429);}
-    s.busy=true;
-    try{
-      const verified=await s.client.auth.mfa.challengeAndVerify({factorId,code});
-      if(verified.error)return res.sendStatus(verified.error.status>=500?503:401);
-      const a=read(await s.client.auth.getUser())?.user;
-      const levels=read(await s.client.auth.mfa.getAuthenticatorAssuranceLevel());
-      if(a?.id!==s.user||levels?.currentLevel!=="aal2"||!(await isMember(s.user))||
-        read(await timed(s.client.rpc("nave_is_admin")))!==true){remove(req,res);return res.sendStatus(403);}
-      delete s.enrollId;delete s.factors;
-      issue(req,res,s,true);
-      return res.json({authenticated:true});
-    }finally{s.busy=false;}
-  },{post:true}));
+  // TOTP enrollment stays off unless NAVE_CENTRAL_TOTP=true. The default login is the email code.
+  app.post("/central/api/entrar",route(async(_req,res)=>res.sendStatus(404),{post:true}));
+  app.post("/central/api/mfa/configurar",route(async(_req,res)=>res.sendStatus(404),{post:true}));
+  app.post("/central/api/mfa/verificar",route(async(_req,res)=>res.sendStatus(404),{post:true}));
 
   app.post("/central/api/sair",route(async(req,res)=>{
     const s=session(req);remove(req,res);

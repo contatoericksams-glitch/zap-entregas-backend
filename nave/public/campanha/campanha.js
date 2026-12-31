@@ -81,10 +81,11 @@
     }
     for (const notice of document.querySelectorAll("[data-launch-notice]")) {
       if (config.launchNoticeVisible === false) { notice.hidden = true; continue; }
-      const label = config.launchLabel || "07/01";
+      const label = config.launchLabel || "10/01";
       notice.hidden = false;
-      notice.textContent = notice.getAttribute("data-launch-notice") === "driver"
-        ? "Inscrições abertas: a NAVE começa a rodar em " + label
+      const kind = notice.getAttribute("data-launch-notice");
+      notice.textContent = kind === "passengers"
+        ? "Passageiros a partir de " + label
         : "Lançamento em " + label + ". Crie sua conta agora e esteja pronto para pedir sua Nave.";
     }
     const whatsapp = document.querySelector("[data-whatsapp]");

@@ -3,7 +3,6 @@ const $=id=>document.getElementById(id);
 const api="/central/api/";
 let tab="motoristas",page=0,more=false,busy=false,currentDriver=null,serial=0;
 let dashboardSession=null;
-const recoveryParams=new URLSearchParams(location.search);let recoveryCode=recoveryParams.get("code");const recoveryError=recoveryParams.has("error")||recoveryParams.has("error_code");
 if(location.search||location.hash)history.replaceState(null,"","/central/");
 const stateLabels={
   pending:"Pendente",under_review:"Em revisão",approved:"Aprovado documentalmente",rejected:"Rejeitado",
@@ -26,25 +25,20 @@ async function request(url,{body,method=body?"POST":"GET"}={}){
   if(!r.ok)throw Object.assign(Error("central"),{status:r.status});
   return r.json();
 }
-function clearSensitive(){ $("totp-secret").textContent="";$("secret-box").hidden=true;$("enrollment-code").value="";$("totp").value="";$("password").value="";$("reset-central-password").value="";$("reset-central-confirm").value="";$("reset-central-totp").value="";$("factor").replaceChildren(); }
+function clearSensitive(){ $("email-code").value=""; }
 function showLogin(){
   clearIncident();$("incident-box").hidden=true;
   serial++;
   clearSensitive();dashboardSession=null;currentDriver=null;
-  $("login").hidden=false;$("recover-central").hidden=true;$("reset-central").hidden=true;$("mfa").hidden=true;$("dashboard").hidden=true;$("logout").hidden=true;
+  $("login").hidden=false;$("code").hidden=true;$("dashboard").hidden=true;$("logout").hidden=true;
   $("results").replaceChildren();$("detail").hidden=true;$("driver-heading").textContent="Revisão documental";$("driver-info").textContent="";$("documents").replaceChildren();$("vehicles").replaceChildren();$("driver-decision").replaceChildren();
 }
-function showFactors(data){
-  clearSensitive();$("login").hidden=true;$("mfa").hidden=false;
-  $("enroll").hidden=!data.enrollmentRequired;$("enroll-form").hidden=false;$("verify-form").hidden=data.enrollmentRequired;
-  $("factor-label").hidden=false;
-  if(!data.enrollmentRequired)for(const f of data.factors){
-    const o=el("option",f.label);o.value=f.id;$("factor").append(o);
-  }
+function showCode(){
+  clearSensitive();$("login").hidden=true;$("code").hidden=false;$("email-code").focus();
 }
 async function authenticated(data){
   dashboardSession=data;clearSensitive();
-  $("login").hidden=true;$("mfa").hidden=true;$("dashboard").hidden=false;$("logout").hidden=false;
+  $("login").hidden=true;$("code").hidden=true;$("dashboard").hidden=false;$("logout").hidden=false;
   $("dispatch-state").textContent=data.dispatchEnabled?"Despacho configurado":"Despacho desativado";
   $("dispatch-state").className="pill "+(data.dispatchEnabled?"ok":"warn");
   $("credential-state").textContent=data.platformCredentialVerified?"Credenciamento registrado":"Credenciamento não confirmado";
@@ -55,43 +49,16 @@ async function authenticated(data){
 }
 $("login-form").addEventListener("submit",async ev=>{
   ev.preventDefault();const form=ev.currentTarget,button=form.querySelector("button");button.disabled=true;
-  const email=$("email").value.trim(),password=$("password").value; $("password").value="";
-  try{const data=await request("entrar",{body:{email,password}});say("");if(data.temporary)await authenticated(await request("sessao"));else showFactors(data);}
+  const email=$("email").value.trim();
+  try{await request("codigo",{body:{email}});showCode();say("Se o e-mail estiver autorizado, você receberá o código.",true);}
   catch(e){say(statusText(e));}finally{button.disabled=false;}
 });
-$("forgot-central").addEventListener("click",()=>{
-  showLogin();$("login").hidden=true;$("recover-central").hidden=false;$("recover-central-email").value=$("email").value;say("");
-});
-$("recover-central-back").addEventListener("click",()=>{showLogin();say("");});
-$("reset-central-back").addEventListener("click",()=>{recoveryCode=null;showLogin();say("");});
-$("recover-central-form").addEventListener("submit",async e=>{
-  e.preventDefault();const button=e.currentTarget.querySelector("button");button.disabled=true;
-  try{await request("senha/recuperar",{body:{email:$("recover-central-email").value.trim()}});say("Se o e-mail estiver habilitado, o link chegará. Confira o spam e abra no mesmo navegador.",true);}
-  catch(err){say(statusText(err));}finally{button.disabled=false;}
-});
-$("reset-central-form").addEventListener("submit",async e=>{
-  e.preventDefault();const button=e.currentTarget.querySelector("button"),password=$("reset-central-password").value,confirm=$("reset-central-confirm").value,totp=$("reset-central-totp").value;
-  if(password!==confirm||password.length<12||new TextEncoder().encode(password).length>72){say("As senhas devem coincidir e ter de 12 a 72 bytes.");return;}
-  if(totp&&!/^\d{6}$/.test(totp)){say("Digite os seis dígitos atuais do autenticador.");return;}
-  button.disabled=true;$("reset-central-password").value="";$("reset-central-confirm").value="";$("reset-central-totp").value="";
-  try{await request("senha/redefinir",{body:{code:recoveryCode,password,totp}});recoveryCode=null;showLogin();say("Senha redefinida. Entre novamente; o autenticador permanece obrigatório fora do acesso temporário autorizado.",true);}
-  catch(err){recoveryCode=null;showLogin();say(err.status===409?"Há mais de um autenticador ou nenhum disponível. Contate o responsável pela conta.":err.status===422?"O provedor não autorizou a troca. Solicite novo link ou contate o responsável pela conta.":"Código não confirmado ou link inválido. Solicite um novo link neste navegador e use o código atual do autenticador.");}finally{button.disabled=false;}
-});
-$("enroll-form").addEventListener("submit",async ev=>{
+$("code-back").addEventListener("click",()=>{showLogin();say("");});
+$("code-form").addEventListener("submit",async ev=>{
   ev.preventDefault();const button=ev.currentTarget.querySelector("button");button.disabled=true;
-  const enrollmentCode=$("enrollment-code").value;$("enrollment-code").value="";
-  try{
-    const data=await request("mfa/configurar",{body:{enrollmentCode}});
-    $("totp-secret").textContent=data.secret;$("secret-box").hidden=false;$("enroll-form").hidden=true;
-    const opt=el("option","Novo autenticador");opt.value=data.factorId;$("factor").replaceChildren(opt);
-    $("factor-label").hidden=true;$("verify-form").hidden=false;say("");
-  }catch(e){say(statusText(e));}finally{button.disabled=false;}
-});
-$("verify-form").addEventListener("submit",async ev=>{
-  ev.preventDefault();const button=ev.currentTarget.querySelector("button");button.disabled=true;
-  const code=$("totp").value;$("totp").value="";
-  try{await request("mfa/verificar",{body:{factorId:$("factor").value,code}});say("");await authenticated(await request("sessao"));}
-  catch(e){say(statusText(e));if(e.status===429||(e.status===403)){showLogin();}}
+  const code=$("email-code").value.trim();$("email-code").value="";
+  try{await request("codigo/verificar",{body:{code}});say("");await authenticated(await request("sessao"));}
+  catch(e){say(statusText(e));if(e.status===429)showLogin();}
   finally{button.disabled=false;}
 });
 async function logout(){
@@ -99,7 +66,7 @@ async function logout(){
   try{await request("sair",{body:{}});showLogin();say("Sessão encerrada.",true);}
   catch(e){showLogin();say("O painel local foi fechado, mas o encerramento no servidor não pôde ser confirmado. Feche o navegador se estiver em um dispositivo compartilhado.");}
 }
-$("cancel").addEventListener("click",logout);$("logout").addEventListener("click",logout);
+$("logout").addEventListener("click",logout);
 $("tabs").addEventListener("click",e=>{
   const target=e.target.closest("button[data-tab]");if(!target)return;
   tab=target.dataset.tab;page=0;currentDriver=null;$("detail").hidden=true;loadTab();
@@ -329,8 +296,6 @@ async function openDriver(id){
   }catch(e){if(currentDriver!==id)return;if(e.status===401||e.status===403)showLogin();say(statusText(e));}
 }
 (async()=>{
-  if(recoveryCode&&/^[0-9a-f-]{36}$/i.test(recoveryCode)){showLogin();$("login").hidden=true;$("reset-central").hidden=false;return;}
-  if(recoveryError){showLogin();say("O link de recuperação expirou ou é inválido. Solicite outro neste navegador.");return;}
   try{await authenticated(await request("sessao"));}
   catch(e){showLogin();if(e.status!==401&&e.status!==403)say(statusText(e));}
 })();
