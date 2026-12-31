@@ -1,12 +1,12 @@
 # Continuidade — zap-entregas-backend
 
-Atualização: 2026-12-30. Branch `cursor/nave-pedido-sem-pagamento-b281`.
+Atualização: 2026-12-31. Branch `cursor/nave-passageiro-identidade-b281`.
 
 ## Estado
-O pedido pelo app do passageiro pode buscar motorista sem liberar cobrança. O pagamento continua desligado. Reserva aceita e não paga expira em 10 minutos e libera o motorista.
+No app `/passageiro/`, o formulário Identifique-se some depois que o e-mail é confirmado. Fica só o e-mail e o link Sair. O cadastro de segurança some depois de salvo e a tela segue para Solicitar corrida.
 
 ## Testes
-Checagens locais do portão de pedido e das contas do passageiro. Render e banco de produção não foram alterados.
+Checagem local no navegador: identificação antes do código, formulário oculto depois da confirmação, sessão mantida ao recarregar e formulário de volta ao sair. Cadastro concluído não deixa o bloco de identificação. Render e banco não foram alterados.
 
 ## Próxima ação
-Mesclar em `nave-whatsapp-mvp` e `main`. Eric aplica as variáveis e o SQL de liberação.
+Mesclar em `nave-whatsapp-mvp` e `main` e conferir o deploy.
