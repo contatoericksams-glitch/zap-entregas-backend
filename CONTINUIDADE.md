@@ -1,15 +1,16 @@
 # Continuidade — zap-entregas-backend
 
-Atualização: 2026-12-31. Branch `cursor/nave-logo-oficial-b281` a partir de `nave-whatsapp-mvp` (`96704b5`).
+Atualização: 2026-12-31. `nave-whatsapp-mvp` (`118dfff`) e `main` (`443e5aa`) receberam o logo oficial da NAVE.
 
 ## Estado
-O logo oficial da NAVE foi recriado em SVG e passou a ser o cabeçalho das páginas públicas, dos apps e da Central. Os e-mails de código continuam no modelo atual do Supabase/Brevo; o HTML com o logo está em `nave/email/otp.html` e ainda precisa ser colado no painel de autenticação.
+O logo oficial está no ar em SVG branco, SVG escuro e ícone quadrado. Campanhas, passageiro, motorista, inscrição, Central e privacidade usam o mesmo arquivo. O HTML do e-mail OTP com o logo está em `nave/email/otp.html`. O modelo ao vivo do Supabase/Brevo ainda é o texto anterior, porque o painel de autenticação não pôde ser alterado daqui.
 
 ## Publicação
-Ainda não mesclado. Render não teve variável alterada. O cache do app do passageiro passa a `nave-passenger-shell-v11` depois do deploy.
+O deploy de `nave-whatsapp-mvp` está no ar. Render não teve variável alterada. O cache do app do passageiro passou a `nave-passenger-shell-v11`.
+SVG ao vivo: https://nave-whatsapp-backend.onrender.com/static/brand/nave-logo-white.svg
 
 ## Testes
-`node --test nave/*.test.js`: 94 testes passaram. Campanhas, passageiro e privacidade foram conferidos em 360 px no servidor local.
+`node --test nave/*.test.js`: 94 testes passaram. Campanhas, passageiro, motorista, inscrição e Central foram conferidos em 360 px no ar. O PNG do e-mail abre em https://nave-whatsapp-backend.onrender.com/static/brand/nave-logo-white.png
 
 ## Próxima ação
-Mesclar em `nave-whatsapp-mvp` e `main`, conferir o SVG no ar e atualizar o modelo de e-mail OTP no painel do Supabase.
+No painel do Supabase, colar `nave/email/otp.html` nos modelos Magic Link/OTP e Confirm signup, mantendo `{{ .Token }}`.
