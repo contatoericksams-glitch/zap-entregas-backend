@@ -62,5 +62,5 @@ test("cabeçalhos públicos usam o logo SVG compartilhado", () => {
   assert.match(read("public/campanha/passageiros.html"), /nave-og\.png/);
   assert.match(driverManifest, /nave-icon\.svg|nave-192\.svg/);
   assert.match(passengerManifest, /icon-192\.png/);
-  assert.match(read("public/passageiro/sw.js"), /nave-passenger-shell-v11/);
+  assert.match(read("public/passageiro/sw.js"), /nave-passenger-shell-v12/);
 });

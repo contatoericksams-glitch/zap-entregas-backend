@@ -1,16 +1,20 @@
 # Continuidade — zap-entregas-backend
 
-Atualização: 2026-12-31. `nave-whatsapp-mvp` (`118dfff`) e `main` (`443e5aa`) receberam o logo oficial da NAVE.
+Atualização: 2026-12-31. Pagamento direto ao motorista, diária de R$ 20 e Central “Motoristas ao vivo”.
 
 ## Estado
-O logo oficial está no ar em SVG branco, SVG escuro e ícone quadrado. Campanhas, passageiro, motorista, inscrição, Central e privacidade usam o mesmo arquivo. O HTML do e-mail OTP com o logo está em `nave/email/otp.html`. O modelo ao vivo do Supabase/Brevo ainda é o texto anterior, porque o painel de autenticação não pôde ser alterado daqui.
+O passageiro pede a corrida com Pix ao motorista ou dinheiro. No fim da viagem vê o valor e, se for Pix, a chave do motorista. O motorista confirma “Recebi o pagamento”. A cobrança da diária começa desligada. Mercado Pago continua desligado.
 
-## Publicação
-O deploy de `nave-whatsapp-mvp` está no ar. Render não teve variável alterada. O cache do app do passageiro passou a `nave-passenger-shell-v11`.
-SVG ao vivo: https://nave-whatsapp-backend.onrender.com/static/brand/nave-logo-white.svg
+A Central abre em Motoristas ao vivo: resumo, coluna de corridas, mapa de Toledo e lista com 30 vagas. Cadastros em análise aparecem na lista. O painel lateral reúne revisão documental, exceção master e confirmação da diária.
+
+## Banco
+Migrações aplicadas em `mkeexsryqnaxsnshrfqn`: pagamento direto e diária, última posição, teto de 30 vagas e número da corrida. Cobrança da diária: desligada. Valor: 2000 centavos.
 
 ## Testes
-`node --test nave/*.test.js`: 94 testes passaram. Campanhas, passageiro, motorista, inscrição e Central foram conferidos em 360 px no ar. O PNG do e-mail abre em https://nave-whatsapp-backend.onrender.com/static/brand/nave-logo-white.png
+`node --test nave/*.test.js`: 95 testes passaram. A prévia visual da Central foi conferida em desktop e 390 px.
+
+## Publicação
+Ainda não publicada neste registro. Próximo passo: mesclar em `nave-whatsapp-mvp` e `main` e conferir o deploy.
 
 ## Próxima ação
-No painel do Supabase, colar `nave/email/otp.html` nos modelos Magic Link/OTP e Confirm signup, mantendo `{{ .Token }}`.
+Publicar, conferir `/central/` ao vivo e o cache do passageiro `nave-passenger-shell-v12`.

@@ -11,13 +11,17 @@ test("pedido web não exige pagamento pronto", () => {
   assert.match(src, /NAVE_COMMERCIAL_DRIVER_ACCEPTANCE==="true"/);
   assert.doesNotMatch(src, /webReady=async\(\)=>env\.NAVE_PASSENGER_WEB_COMMERCIAL==="true"&&mp\?\.readyForNew/);
   assert.match(src, /paymentReady\(\)/);
-  assert.match(src, /checkoutAvailable:.*paymentReady\(\)/);
+  assert.match(src, /checkoutAvailable:false/);
+  assert.match(src, /PIX_DRIVER/);
 });
 
-test("tela do passageiro avisa que a cobrança ainda não acontece", () => {
+test("tela do passageiro pede pagamento direto ao motorista", () => {
   const app = fs.readFileSync(path.join(__dirname, "public", "passageiro", "app.js"), "utf8");
   const html = fs.readFileSync(path.join(__dirname, "public", "passageiro", "index.html"), "utf8");
-  assert.match(app, /pagamento e a confirmação da viagem serão liberados em breve/);
-  assert.match(app, /Nenhuma cobrança foi feita/);
-  assert.match(html, /Nenhuma cobrança é feita agora/);
+  assert.match(app, /PIX_DRIVER/);
+  assert.match(app, /CASH/);
+  assert.match(app, /Pague o motorista direto/);
+  assert.match(html, /Pix ao motorista ou dinheiro/);
+  assert.doesNotMatch(app, /serão liberados em breve/);
+  assert.doesNotMatch(html, /Nenhuma cobrança é feita agora/);
 });

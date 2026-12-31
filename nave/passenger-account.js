@@ -68,16 +68,24 @@ function createPassengerAccount({db,env=process.env,clientFactory,now=Date.now,m
   if(!q.ride_id){const reg=await registration(s.authUser);return {status:Date.parse(q.expires_at)>now()?"quote_ready":"expired",fareCents:q.fare_cents,...reg,rideRequestAvailable:Date.parse(q.expires_at)>now()&&await webReady()&&reg.profileComplete};}
   const ride=read(await timed(db.from("nave_wa_ride_requests").select("id,status,quote_is_test_only,fare_quote_cents,requested_payment_method,accepted_driver_id,accepted_vehicle_id,pickup_google_confirmed_id,destination_google_confirmed_id").eq("id",q.ride_id).maybeSingle()));
   if(!ride||ride.quote_is_test_only!==false||Number(ride.fare_quote_cents)!==Number(q.fare_cents))return {error:"nao_encontrado"};
-  const paid=read(await timed(db.rpc("nave_prepaid_confirmed",{p_ride:ride.id})))===true;
-  const base={status:ride.status,fareCents:q.fare_cents,paymentConfirmed:paid,paymentAvailable:paymentReady(),checkoutAvailable:ride.status==="accepted"&&!paid&&paymentReady()&&await webReady()&&read(await timed(db.rpc("nave_identification_accepted",{p_ride:ride.id})))===true};
-  if(["accepted","arriving","in_progress"].includes(ride.status))Object.assign(base,await tracking(s,ride,paid));
+  const directPaid=read(await timed(db.rpc("nave_direct_payment_confirmed",{p_ride:ride.id})))===true;
+  const method=ride.requested_payment_method;
+  const base={status:ride.status,fareCents:q.fare_cents,paymentMethod:method,paymentConfirmed:directPaid,paymentAvailable:true,checkoutAvailable:false,directPay:true};
+  if(["accepted","arriving","in_progress"].includes(ride.status))Object.assign(base,await tracking(s,ride,true));
+  if(ride.status==="completed"){
+   base.directPaymentConfirmed=directPaid;
+   if(!directPaid&&method==="PIX_DRIVER"&&ride.accepted_driver_id){
+    const profile=read(await timed(db.from("driver_profiles").select("pix_key").eq("user_id",ride.accepted_driver_id).maybeSingle()));
+    const key=typeof profile?.pix_key==="string"?profile.pix_key.trim():"";
+    if(key)base.driverPixKey=key;
+   }
+  }
   return base;
  }
  const trackRouter=createTrackRouter({env});
  const routeCache=new Map();
  async function tracking(s,ride,paid){
-  const track={banner:bannerFor(ride.status,paymentReady(),null),paymentNote:null,driver:null,pickup:null,destination:null,position:null,etaMinutes:null,distanceMeters:null,progress:0,route:[],contact:contactLinks(env.NAVE_PUBLIC_WHATSAPP_E164||"",String(ride.id).slice(0,8)),arrivalBlocked:!paid};
-  if(!paid&&ride.status==="accepted")track.paymentNote="O pagamento ainda não está liberado. A chegada só pode ser confirmada depois do pagamento. Se o pagamento não for liberado, a reserva termina.";
+  const track={banner:bannerFor(ride.status,true,null),paymentNote:null,driver:null,pickup:null,destination:null,position:null,etaMinutes:null,distanceMeters:null,progress:0,route:[],contact:contactLinks(env.NAVE_PUBLIC_WHATSAPP_E164||"",String(ride.id).slice(0,8)),arrivalBlocked:false};
   try{
    let points=read(await timed(db.from("nave_ride_track_points").select("pickup_lat,pickup_lng,destination_lat,destination_lng,initial_distance_m").eq("ride_id",ride.id).maybeSingle()));
    if(!points?.pickup_lat){
@@ -140,11 +148,18 @@ function createPassengerAccount({db,env=process.env,clientFactory,now=Date.now,m
   return r&&r.quote_is_test_only===false&&Number(r.fare_quote_cents)===Number(q.fare_cents)?r:null;
  }
  async function requestRide(s,body){
-  if(!s.authUser||!uuid.test(body?.quoteId||"")||!["PIX","CARD"].includes(body?.method))return {error:"autenticacao"};
+  if(!s.authUser||!uuid.test(body?.quoteId||"")||!["PIX_DRIVER","CASH"].includes(body?.method))return {error:"autenticacao"};
   if(!await webReady())return {error:"indisponivel"};
   if(!await enrollmentReady()||!await profile.complete(s.authUser))return {error:"perfil_obrigatorio"};
   const result=read(await timed(db.rpc("nave_request_web_ride",{p_user:s.authUser,p_quote:body.quoteId,p_method:body.method})))?.[0];
   if(result?.st==="profile_required")return {error:"perfil_obrigatorio"};
+  if(["sent","already"].includes(result?.st)&&result.ride_id){
+   const pickup=String(s.fields?.pickup?.verified?.address||"").trim().slice(0,200);
+   const destination=String(s.fields?.destination?.verified?.address||"").trim().slice(0,200);
+   if(pickup||destination){
+    try{await timed(db.from("nave_wa_ride_requests").update({pickup_label:pickup||null,destination_label:destination||null}).eq("id",result.ride_id).eq("web_passenger_id",s.authUser));}catch{}
+   }
+  }
   return {status:result?.st??"unavailable"};
  }
  async function card(s,quoteId){
@@ -199,7 +214,7 @@ function createPassengerAccount({db,env=process.env,clientFactory,now=Date.now,m
  async function receipt(s,quoteId){
   const r=await ownedRide(s,quoteId);if(!r||r.status!=="completed")return {error:"nao_encontrado"};
   const state=read(await timed(db.rpc("nave_generate_web_ride_receipt",{p_ride:r.id})));
-  if(state!=="issued")return {status:state};
+  if(state!=="issued")return {status:state,paymentNote:"pago direto ao motorista"};
   const row=read(await timed(db.from("nave_web_ride_receipts").select("receipt_id,issued_at,payload").eq("ride_id",r.id).eq("auth_user_id",s.authUser).maybeSingle()));
   return row?{status:"issued",receipt:row}:{error:"nao_encontrado"};
  }
