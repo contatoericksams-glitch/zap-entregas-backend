@@ -69,7 +69,8 @@ function logout() {
   $("documents").hidden = true; $("docs-list").replaceChildren(); $("docs-extra-list").replaceChildren(); $("docs-state").textContent=""; $("docs-basic-progress").textContent=""; $("docs-extra-progress").textContent=""; $("docs-basic-received").hidden=true; $("docs-before-rides").open=false;
   $("panel").hidden = true; $("login").hidden = pinMode;
   $("pin-login").hidden = !pinMode;
-  ["driver","pickup","destination","fare","ride-status","empty"].forEach(id => $(id).textContent = "");
+  ["driver","pickup","destination","fare","ride-status","empty","fee-today","fee-hours","fee-progress"].forEach(id => $(id).textContent = "");
+  $("fee-card").hidden = true;
   $("offers").replaceChildren(); $("vehicles").replaceChildren(); $("active").hidden = true;
 }
 async function request(path, body) {
@@ -90,10 +91,35 @@ function failure(e, login = false) {
     409:"Essa ação não está mais disponível. Confira a corrida no painel.",429:"Muitas tentativas. Aguarde um pouco."})[e.status] ||
     "Não deu para confirmar a operação. Atualize o painel antes de tentar de novo.");
 }
+function hoursLabel(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  const hours = Math.floor(total / 3600), minutes = Math.floor((total % 3600) / 60);
+  return hours + " h " + String(minutes).padStart(2, "0") + " min";
+}
+function renderFee(fee) {
+  const card = $("fee-card");
+  if (!fee || fee.feePercent == null) { card.hidden = true; return; }
+  card.hidden = false;
+  const threshold = Number(fee.hourThreshold) || 6;
+  const slots = Number(fee.slotCount) || 20;
+  if (fee.programEnabled === false) {
+    $("fee-today").textContent = "O programa de taxa zero está desligado. A taxa de hoje é 15%.";
+  } else if (Number(fee.feePercent) === 0) {
+    $("fee-today").textContent = "Hoje sua taxa é 0%.";
+  } else {
+    $("fee-today").textContent = "Hoje sua taxa é 15%.";
+  }
+  $("fee-hours").textContent = "Tempo online hoje: " + hoursLabel(fee.onlineSecondsToday) + ".";
+  const missing = Math.max(0, threshold * 3600 - (Number(fee.onlineSecondsToday) || 0));
+  $("fee-progress").textContent = fee.thresholdReachedToday
+    ? "Você já completou " + threshold + " h hoje e concorre às " + slots + " vagas de taxa zero de amanhã. Se mais de " + slots + " motoristas completarem, a vaga não é garantida."
+    : "Faltam " + hoursLabel(missing) + " para " + threshold + " h. Ao completar, você concorre às " + slots + " vagas de taxa zero de amanhã. Se mais de " + slots + " motoristas completarem, a vaga não é garantida.";
+}
 function render() {
   if (!model) return;
   $("login").hidden = true; $("pin-login").hidden = true; $("panel").hidden = false;
   $("driver").textContent = model.driverCode || "Motorista";
+  renderFee(model.fee);
   const current = $("vehicles").value;
   $("vehicles").replaceChildren(...model.vehicles.map(v => {
     const opt = document.createElement("option"); opt.value = v.id;

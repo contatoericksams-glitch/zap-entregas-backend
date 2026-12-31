@@ -9,6 +9,7 @@ const {liveAiIntakeConfigured}=require("./live-ai-intake");
 const {googleRouteConfigured}=require("./google-route");
 const {mountPassengerPlaces}=require("./passenger-places");
 const {mountCampaign}=require("./campaign");
+const {startZeroFeeJob}=require("./zero-fee");
 const { createFullAiPilot, aiPilotConfigured } = require("./full-ai-pilot");
 
 const { mountCommercialDriver } = require("./commercial-driver");
@@ -255,6 +256,7 @@ async function boot() {
     if(typeof probePublicRoute==="function") {
       void probePublicRoute().then(status=>{publicRouteProbe=status;});
     }
+    if(supabase)startZeroFeeJob(supabase);
   });
 }
 boot().catch(() => {

@@ -123,7 +123,9 @@ function mountCommercialDriver(app, db, env = process.env) {
     }
     const webConsentEnabled=env.NAVE_PASSENGER_WEB_COMMERCIAL==="true";
     const photoConsent=webConsentEnabled?Boolean(read(await timed(db.from("nave_web_driver_photo_consent").select("driver_id").eq("driver_id",id).maybeSingle()))):false;
-    return res.json({webConsentEnabled,photoConsent,paymentAvailable:env.NAVE_MP_PAYMENTS==="true"&&env.NAVE_MP_ALLOW_CARD==="true"&&env.NAVE_COMMERCIAL_DISPATCH==="true",tripGpsEnabled:env.NAVE_COMMERCIAL_TRIP_GPS === "true",dispatchEnabled:env.NAVE_COMMERCIAL_DISPATCH === 'true',driverCode:p.driver_code,vehicles:read(vehicleRows),offers:read(offerRows),ride});
+    let fee=null;
+    try{fee=read(await timed(db.rpc("nave_driver_fee_status",{p_driver:id})));}catch{fee=null;}
+    return res.json({webConsentEnabled,photoConsent,paymentAvailable:env.NAVE_MP_PAYMENTS==="true"&&env.NAVE_MP_ALLOW_CARD==="true"&&env.NAVE_COMMERCIAL_DISPATCH==="true",tripGpsEnabled:env.NAVE_COMMERCIAL_TRIP_GPS === "true",dispatchEnabled:env.NAVE_COMMERCIAL_DISPATCH === 'true',driverCode:p.driver_code,vehicles:read(vehicleRows),offers:read(offerRows),ride,fee});
   }));
 
   app.post("/api/motorista/consentimento-foto-web",protect(async(req,res,id)=>{
@@ -137,6 +139,7 @@ function mountCommercialDriver(app, db, env = process.env) {
     if (env.NAVE_COMMERCIAL_DISPATCH !== "true") return res.sendStatus(404);
     if (req.body?.available === false) {
       read(await timed(db.from("nave_driver_presence").delete().eq("driver_id",id)));
+      try{read(await timed(db.rpc("nave_driver_online_stop",{p_driver:id})));}catch{}
       return res.json({available:false});
     }
     if (req.body?.available !== true || typeof req.body.vehicleId !== "string" || !UUID.test(req.body.vehicleId)) return res.sendStatus(400);
@@ -147,6 +150,7 @@ function mountCommercialDriver(app, db, env = process.env) {
     if (!car) return res.sendStatus(403);
     read(await timed(db.from("nave_driver_presence").upsert({driver_id:id,vehicle_id:car.id,
       available_until:new Date(Date.now()+35000).toISOString()},{onConflict:"driver_id"})));
+    try{read(await timed(db.rpc("nave_driver_online_heartbeat",{p_driver:id})));}catch{}
     return res.json({available:true});
   }));
 
