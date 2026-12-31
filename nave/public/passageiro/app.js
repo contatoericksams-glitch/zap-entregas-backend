@@ -34,7 +34,8 @@
   quote.disabled=!(data.pickup?.revision&&data.destination?.revision)||!routeReady;
   hint.textContent=!routeReady&&session?"A consulta de valor ainda não está disponível.":data.pickup?.revision&&data.destination?.revision?"Confira os locais e consulte o valor.":"Selecione os dois endereços nas sugestões.";
  }
- function clearProfile(){const form=$("passenger-profile");form.reset();form.hidden=true;$("profile-status").textContent="";}
+ function clearProfile(){const form=$("passenger-profile");form.reset();form.hidden=true;$("profile-status").textContent="";$("profile-selfie-preview").hidden=true;$("profile-selfie-preview").removeAttribute("src");$("profile-selfie-status").textContent="Nenhuma foto escolhida.";}
+ function maskCpf(value){const digits=String(value||"").replace(/\D/g,"").slice(0,11);return digits.replace(/(\d{3})(\d)/,"$1.$2").replace(/(\d{3})(\d)/,"$1.$2").replace(/(\d{3})(\d{1,2})$/,"$1-$2");}
  function clearResult(){clearProfile();quoteRun++;if(!activeQuote)currentQuote=null;result.hidden=true;if(!activeQuote)$("account-box").hidden=true;updateQuote();}
  function invalidateSession(){
   session=null;routeReady=false;hideCard();$("receipt-text").textContent="";$("receipt-text").hidden=true;$("receipt-download").hidden=true;showSignedOut();$("account-box").hidden=false;for(const field of Object.values(data)){if(!field)continue;field.revision=null;field.selectedId=null;field.reset=true;field.status.textContent="Escolha o endereço novamente.";field.status.className="field-status";}
@@ -174,6 +175,14 @@
    throw Error("foto");
   }finally{bitmap.close();}
  }
+ $("profile-cpf").addEventListener("input",()=>{$("profile-cpf").value=maskCpf($("profile-cpf").value);});
+ $("profile-selfie-button").addEventListener("click",()=>$("profile-selfie").click());
+ $("profile-selfie").addEventListener("change",()=>{
+  const file=$("profile-selfie").files[0], preview=$("profile-selfie-preview"), status=$("profile-selfie-status");
+  if(!file){preview.hidden=true;preview.removeAttribute("src");status.textContent="Nenhuma foto escolhida.";return;}
+  status.textContent=file.name||"Foto escolhida.";
+  const url=URL.createObjectURL(file);preview.src=url;preview.hidden=false;
+ });
  $("passenger-profile").addEventListener("submit",async e=>{
   e.preventDefault();if(!authenticated||!currentQuote||activeQuote)return;
   const button=$("profile-save"),id=currentQuote;button.disabled=true;$("profile-status").textContent="Salvando seu cadastro em segurança…";
