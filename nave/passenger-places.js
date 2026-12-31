@@ -151,7 +151,7 @@ function mountPassengerPlaces(app,supabase,{env=process.env,fetcher=globalThis.f
    if(!place.precise)return res.json({requiresNumber:true,street:place.route,address:place.address,city:place.city,district:place.district});
    // Store only the selected ID, revision and expiration; provider content is
    // returned to the browser only and never logged, persisted, or cached.
-   const revision=randomUUID();f.verified={id,revision};
+   const revision=randomUUID();f.verified={id,revision,address:place.address,district:place.district||""};
    return res.json({address:place.address,city:place.city,district:place.district,id,revision});
   }catch{logger.warn("NAVE passenger details unavailable");return fail(res,503,"busca");}
   finally{f.selecting=false;}

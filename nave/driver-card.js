@@ -110,4 +110,28 @@ async function sendDriverCard(config,to,caption,photo,sendText,appendPayment,ver
   if(typeof id!=="string"||!id||id.length>250)throw Error("NAVE driver card acceptance unconfirmed");
   return {outcome:"accepted",messageId:id};
 }
-module.exports={encodeDriverPhoto,loadApprovedDriverPhoto,sendDriverCard,sendIdentificationWarning};
+async function loadLatestDriverPhoto(db,driverId,encoder=encodeDriverPhoto){
+  const approved=await loadApprovedDriverPhoto(db,driverId,encoder);
+  if(approved)return approved;
+  if(typeof driverId!=="string"||!UUID.test(driverId))return null;
+  try{
+    const latest=checked(await timed(db.from("driver_documents")
+      .select("id,review_status,private_storage_path").eq("driver_id",driverId)
+      .eq("document_type","driver_photo").order("uploaded_at",{ascending:false})
+      .order("id",{ascending:false}).limit(1).maybeSingle()));
+    if(!latest||!UUID.test(latest.id||""))return null;
+    const prefix=driverId+"/driver_photo/";
+    const path=latest.private_storage_path;
+    if(typeof path!=="string"||!path.startsWith(prefix))return null;
+    const filename=path.slice(prefix.length);
+    const match=/^([a-f0-9-]{36})\.(jpg|png)$/i.exec(filename);
+    if(!match||!UUID.test(match[1]))return null;
+    const blob=checked(await db.storage.from(BUCKET).download(path,{}, {signal:AbortSignal.timeout(12000)}));
+    const expected=match[2].toLowerCase()==="jpg"?"image/jpeg":"image/png";
+    if(!blob||blob.type!==expected||blob.size<8||blob.size>MAX_BYTES)return null;
+    const jpeg=await encoder(Buffer.from(await blob.arrayBuffer()));
+    if(!Buffer.isBuffer(jpeg)||jpeg.length>MAX_BYTES)return null;
+    return {id:latest.id,jpeg};
+  }catch{return null;}
+}
+module.exports={encodeDriverPhoto,loadApprovedDriverPhoto,loadLatestDriverPhoto,sendDriverCard,sendIdentificationWarning};
