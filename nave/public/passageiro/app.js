@@ -332,7 +332,7 @@
  $("close-guide").addEventListener("click",()=>{guide.hidden=true;install.focus();});
  if("serviceWorker" in navigator&&window.isSecureContext)navigator.serviceWorker.register("/passageiro/sw.js",{scope:"/passageiro/"}).catch(()=>{});
  window.addEventListener("offline",()=>{notice.textContent="Você está sem conexão. A busca de endereço precisa de internet.";});
- fetch("/passageiro/api/config",{cache:"no-store",credentials:"same-origin"}).then(r=>r.ok?r.json():{}).then(r=>{mapConfig=r;$("open-account").hidden!==undefined&&($("open-account").hidden=r.accountConfigured!==true);}).catch(()=>{});
+ fetch("/passageiro/api/config",{cache:"no-store",credentials:"same-origin"}).then(r=>r.ok?r.json():{}).then(r=>{mapConfig=r;$("open-account").hidden!==undefined&&($("open-account").hidden=r.accountConfigured!==true);const notice=$("launch-notice");if(notice){if(r.launchNoticeVisible===false)notice.hidden=true;else if(r.launchLabel)notice.textContent="Lançamento em "+r.launchLabel+". Crie sua conta agora e esteja pronto para pedir sua Nave.";}}).catch(()=>{});
  try{
   const saved=JSON.parse(sessionStorage.getItem(sessionKey)||"null");
   if(saved&&typeof saved.session==="string"){

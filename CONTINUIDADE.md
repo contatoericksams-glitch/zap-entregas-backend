@@ -1,12 +1,12 @@
 # Continuidade — zap-entregas-backend
 
-Atualização: 2026-12-31. Branch `cursor/nave-passageiro-acompanhamento-b281`.
+Atualização: 2026-12-31. Branch `cursor/nave-aviso-lancamento-b281`.
 
 ## Estado
-O app `/passageiro/` acompanha a corrida depois do aceite: mapa, tempo de partida, cartão do motorista e contato pelo WhatsApp da NAVE. O motorista envia a posição enquanto a corrida está aceita, a caminho ou em andamento. A regra de pagamento antecipado para marcar chegada não mudou.
+As páginas de motorista e passageiro avisam o lançamento de 07/01/2027. A data vem de `NAVE_PUBLIC_LAUNCH_DATE` e o aviso some depois desse dia. A oferta de taxa zero continua na página do motorista.
 
 ## Testes
-Testes locais de distância, estimativa, progresso, avaliação, contato e faixa de status. A folha de acompanhamento foi aberta no navegador em tela de celular. Render e banco de produção não foram alterados.
+Testes locais da data padrão, da data configurada e do desaparecimento do aviso. Render e banco não foram alterados.
 
 ## Próxima ação
-Mesclar e aplicar `20261231210000_passenger_live_tracking.sql`. Para o mapa do Google, ativar Maps JavaScript API e definir `NAVE_GOOGLE_MAPS_JS_KEY`.
+Mesclar em `nave-whatsapp-mvp` e `main`. A variável é opcional porque o padrão já é 07/01/2027.

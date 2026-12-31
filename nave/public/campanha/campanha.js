@@ -79,6 +79,14 @@
       window.fbq("track", "PageView");
       metaReady = true;
     }
+    for (const notice of document.querySelectorAll("[data-launch-notice]")) {
+      if (config.launchNoticeVisible === false) { notice.hidden = true; continue; }
+      const label = config.launchLabel || "07/01";
+      notice.hidden = false;
+      notice.textContent = notice.getAttribute("data-launch-notice") === "driver"
+        ? "Inscrições abertas: a NAVE começa a rodar em " + label
+        : "Lançamento em " + label + ". Crie sua conta agora e esteja pronto para pedir sua Nave.";
+    }
     const whatsapp = document.querySelector("[data-whatsapp]");
     if (whatsapp && config.whatsapp) {
       const text = encodeURIComponent("Oi! Tenho uma dúvida sobre a NAVE.");
