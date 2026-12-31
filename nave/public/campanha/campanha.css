@@ -20,5 +20,6 @@ ul{margin:0;padding-left:18px}
 .support{margin:14px 0 0}
 .support-link{font-size:13px;color:#9eb0c7;font-weight:500;text-decoration:underline;text-underline-offset:3px}
 .note{font-size:13px;color:#b1c0d6}
+.launch-notice{margin:12px 0 0;padding:12px 14px;border-radius:14px;background:#16324f;color:#e7fcff;font-weight:750}
 footer{padding:8px 4px 28px;font-size:12px;color:var(--muted)}
 a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
