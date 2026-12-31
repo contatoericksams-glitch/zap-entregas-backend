@@ -1,7 +1,7 @@
 "use strict";
 
 function launchDate(env = process.env) {
-  return /^\d{4}-\d{2}-\d{2}$/.test(env.NAVE_PUBLIC_LAUNCH_DATE || "") ? env.NAVE_PUBLIC_LAUNCH_DATE : "2027-01-07";
+  return /^\d{4}-\d{2}-\d{2}$/.test(env.NAVE_PUBLIC_LAUNCH_DATE || "") ? env.NAVE_PUBLIC_LAUNCH_DATE : "2027-01-10";
 }
 
 function saoPauloDay(instant = new Date()) {
@@ -39,6 +39,9 @@ function mountCampaign(app, env = process.env) {
   });
   app.get(["/campanha/passageiros", "/campanha/passageiros/"], (_req, res) => {
     res.sendFile(require("node:path").join(__dirname, "public", "campanha", "passageiros.html"));
+  });
+  app.get(["/campanha/motoristas/condicoes", "/campanha/motoristas/condicoes/"], (_req, res) => {
+    res.sendFile(require("node:path").join(__dirname, "public", "campanha", "condicoes.html"));
   });
 }
 
