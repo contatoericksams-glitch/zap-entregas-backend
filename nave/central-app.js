@@ -89,10 +89,17 @@ function recordTitle(name,detail,status,action){
   if(status!=null)line.append(el("span",label(status),"pill"));if(action)line.append(action);
   box.append(line);return box;
 }
+function exceptionLabel(until){
+  if(!until)return "";
+  const day=new Date(until).toLocaleDateString("pt-BR",{timeZone:"America/Sao_Paulo"});
+  return "Aprovado por exceção até "+day;
+}
 function driverRow(row){
-  return recordTitle(row.display_name+" · "+(row.driver_code||"Sem código"),
+  const box=recordTitle(row.display_name+" · "+(row.driver_code||"Sem código"),
     "Enviado em "+date(row.submitted_at)+(row.own?" · Seu próprio cadastro (somente leitura)":""),
     row.status,control("Abrir revisão",()=>openDriver(row.user_id)));
+  if(row.exception_until)box.append(el("small",exceptionLabel(row.exception_until)));
+  return box;
 }
 
 function inscriptionRow(row){
@@ -248,6 +255,41 @@ const documentRules={
   passenger_accident_insurance:"Conferi APP vigente, cobertura exigida e vínculo com a placa/carro cadastrado.",
   municipal_driver_registration:"Conferi documento municipal de licenciamento/registro aplicável, válido e condizente com o serviço.",
 };
+function defaultExpiryDay(){
+  const day=new Date(Date.now()+30*86400000);
+  return day.toLocaleDateString("en-CA",{timeZone:"America/Sao_Paulo"});
+}
+function maxExpiryDay(){
+  const day=new Date(Date.now()+90*86400000);
+  return day.toLocaleDateString("en-CA",{timeZone:"America/Sao_Paulo"});
+}
+function openException(id,data){
+  const missing=(data.required||[]).filter(item=>item.document?.review_status!=="approved");
+  $("exception-missing").textContent=missing.length?"Faltam: "+missing.map(item=>item.label).join("; ")+".":"Nenhum documento obrigatório pendente; falta a aprovação do veículo.";
+  $("exception-app-warning").hidden=!missing.some(item=>item.type==="passenger_accident_insurance");
+  $("exception-reason").value="";
+  $("exception-expiry").value=defaultExpiryDay();
+  $("exception-expiry").min=defaultExpiryDay()===maxExpiryDay()?defaultExpiryDay():new Date(Date.now()+86400000).toLocaleDateString("en-CA",{timeZone:"America/Sao_Paulo"});
+  $("exception-expiry").max=maxExpiryDay();
+  $("exception-dialog").hidden=false;
+  $("exception-dialog").dataset.driver=id;
+}
+$("exception-cancel").addEventListener("click",()=>{$("exception-dialog").hidden=true;});
+$("exception-confirm").addEventListener("click",async()=>{
+  const id=$("exception-dialog").dataset.driver, reason=$("exception-reason").value.trim(), expires=$("exception-expiry").value;
+  if(reason.length<8){say("Informe um motivo com pelo menos 8 caracteres.");return;}
+  busy=true;
+  try{await request("motoristas/"+id+"/excecao",{body:{reason,expires,reviewed:true}});$("exception-dialog").hidden=true;say("Exceção registrada.",true);await openDriver(id);}
+  catch(e){if(e.status===401||e.status===403)showLogin();say(statusText(e));}
+  finally{busy=false;}
+});
+async function revokeException(id){
+  if(!window.confirm("Revogar a exceção? O motorista deixa de receber corridas se os documentos ainda não estiverem aprovados."))return;
+  busy=true;
+  try{await request("motoristas/"+id+"/excecao/revogar",{body:{reviewed:true}});say("Exceção revogada.",true);await openDriver(id);}
+  catch(e){if(e.status===401||e.status===403)showLogin();say(statusText(e));}
+  finally{busy=false;}
+}
 async function openDriver(id){
   if(!dashboardSession)return;
   currentDriver=id;$("detail").hidden=false;$("driver-heading").textContent="Carregando cadastro…";
@@ -256,7 +298,7 @@ async function openDriver(id){
     const data=await request("motoristas/"+id);if(currentDriver!==id||!dashboardSession)return;
     const p=data.profile;
     $("driver-heading").textContent=p.display_name+" · "+(p.driver_code||"Cadastro");
-    $("driver-info").textContent=label(p.status)+" · Envio "+date(p.submitted_at)+(p.own?" · Seu cadastro: somente outro responsável independente pode revisar.":"");
+    $("driver-info").textContent=label(p.status)+" · Envio "+date(p.submitted_at)+(p.exception_until?" · "+exceptionLabel(p.exception_until):"")+(p.own?" · Seu cadastro: somente outro responsável independente pode revisar.":"");
     const canReview=!p.own&&["pending","under_review","rejected"].includes(p.status);
     $("documents").append(el("h3","Documentos obrigatórios","section-label"));
     const extraKinds=new Set(["background_federal","inss_contribution","passenger_accident_insurance","municipal_driver_registration"]);
@@ -292,6 +334,14 @@ async function openDriver(id){
     decision.append(el("h3","Decisão sobre a revisão documental","section-label"));
     decision.append(el("p",ready?"Documentos obrigatórios e veículo constam como aprovados. A análise humana independente continua obrigatória.":"Ainda faltam documentos aprovados ou a aprovação do veículo. Não é possível concluir a revisão.","guard"));
     if(canReview)decision.append(reviewButtons("motorista",id,ready,"Conferi todos os documentos obrigatórios, veículo, titularidade, vigência e requisitos aplicáveis. A decisão não credencia a plataforma nem ativa o despacho."));
+    if(dashboardSession?.master&&!p.own&&!ready){
+      if(p.exception_until){
+        decision.append(el("p",exceptionLabel(p.exception_until),"guard"));
+        decision.append(control("Revogar exceção",()=>revokeException(id),"quiet negative"));
+      }else{
+        decision.append(control("Aprovar como administrador master",()=>openException(id,data),"primary"));
+      }
+    }
     $("detail").scrollIntoView({behavior:"smooth",block:"start"});
   }catch(e){if(currentDriver!==id)return;if(e.status===401||e.status===403)showLogin();say(statusText(e));}
 }

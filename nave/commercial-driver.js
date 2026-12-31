@@ -26,6 +26,17 @@ function mountCommercialDriver(app, db, env = process.env) {
   const eligible = (p) => p?.status === "approved" && p.ear_verified && p.background_check_verified;
   const profile = (id) => timed(db.from("driver_profiles")
     .select("driver_code,status,ear_verified,background_check_verified").eq("user_id", id).maybeSingle());
+  async function releaseOk(id, p) {
+    if (eligible(p)) return true;
+    try { return read(await timed(db.rpc("nave_driver_release_ok", { p_driver: id }))) === true; }
+    catch { return false; }
+  }
+  async function exceptionUntil(id) {
+    try {
+      const row = read(await timed(db.from("nave_driver_document_exceptions").select("expires_at,revoked_at").eq("driver_id", id).is("revoked_at", null).maybeSingle()));
+      return row && Date.parse(row.expires_at) > Date.now() ? row.expires_at : null;
+    } catch { return null; }
+  }
   const protect = (fn) => async (req, res) => {
     res.set("Cache-Control", "no-store");
     if (!enabled()) return res.sendStatus(404);
@@ -97,7 +108,7 @@ function mountCommercialDriver(app, db, env = process.env) {
 
   app.get("/api/motorista/painel", protect(async (_req, res, id) => {
     const p = read(await profile(id));
-    if (!eligible(p)) return res.sendStatus(403);
+    if (!await releaseOk(id, p)) return res.sendStatus(403);
     const now = new Date().toISOString();
     const [vehicleRows, offerRows, activeRide] = await Promise.all([
       timed(db.from("vehicles").select("id,make,model,plate").eq("driver_id",id).eq("status","approved").order("created_at").limit(20)),
@@ -125,12 +136,12 @@ function mountCommercialDriver(app, db, env = process.env) {
     const photoConsent=webConsentEnabled?Boolean(read(await timed(db.from("nave_web_driver_photo_consent").select("driver_id").eq("driver_id",id).maybeSingle()))):false;
     let fee=null;
     try{fee=read(await timed(db.rpc("nave_driver_fee_status",{p_driver:id})));}catch{fee=null;}
-    return res.json({webConsentEnabled,photoConsent,paymentAvailable:env.NAVE_MP_PAYMENTS==="true"&&env.NAVE_MP_ALLOW_CARD==="true"&&env.NAVE_COMMERCIAL_DISPATCH==="true",tripGpsEnabled:env.NAVE_COMMERCIAL_TRIP_GPS === "true",dispatchEnabled:env.NAVE_COMMERCIAL_DISPATCH === 'true',driverCode:p.driver_code,vehicles:read(vehicleRows),offers:read(offerRows),ride,fee});
+    return res.json({webConsentEnabled,photoConsent,paymentAvailable:env.NAVE_MP_PAYMENTS==="true"&&env.NAVE_MP_ALLOW_CARD==="true"&&env.NAVE_COMMERCIAL_DISPATCH==="true",tripGpsEnabled:env.NAVE_COMMERCIAL_TRIP_GPS === "true",dispatchEnabled:env.NAVE_COMMERCIAL_DISPATCH === 'true',driverCode:p.driver_code,vehicles:read(vehicleRows),offers:read(offerRows),ride,fee,exceptionUntil:await exceptionUntil(id)});
   }));
 
   app.post("/api/motorista/consentimento-foto-web",protect(async(req,res,id)=>{
     if(env.NAVE_PASSENGER_WEB_COMMERCIAL!=="true"||req.get("origin")!=="https://nave-whatsapp-backend.onrender.com"||!req.is("application/json")||typeof req.body?.consent!=="boolean")return res.sendStatus(403);
-    if(!eligible(read(await profile(id))))return res.sendStatus(403);
+    if(!await releaseOk(id, read(await profile(id))))return res.sendStatus(403);
     if(req.body.consent)read(await timed(db.from("nave_web_driver_photo_consent").upsert({driver_id:id},{onConflict:"driver_id",ignoreDuplicates:true})));
     else read(await timed(db.from("nave_web_driver_photo_consent").delete().eq("driver_id",id)));
     return res.json({photoConsent:req.body.consent});
@@ -143,8 +154,8 @@ function mountCommercialDriver(app, db, env = process.env) {
       return res.json({available:false});
     }
     if (req.body?.available !== true || typeof req.body.vehicleId !== "string" || !UUID.test(req.body.vehicleId)) return res.sendStatus(400);
-    const eligibleProfile = eligible(read(await profile(id)));
-    if (!eligibleProfile) return res.sendStatus(403);
+    const current = read(await profile(id));
+    if (!await releaseOk(id, current)) return res.sendStatus(403);
     const car = read(await timed(db.from("vehicles").select("id").eq("id",req.body.vehicleId)
       .eq("driver_id",id).eq("status","approved").maybeSingle()));
     if (!car) return res.sendStatus(403);
