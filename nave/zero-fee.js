@@ -75,9 +75,8 @@ function selectZeroFeeSlots(candidates, slotCount = DEFAULT_SLOT_COUNT) {
   return candidates.filter((candidate) => candidate.eligible).sort(compareCandidates).slice(0, slotCount);
 }
 
-function feePercent({ programEnabled, assigned }) {
-  if (!programEnabled) return STANDARD_FEE_PERCENT;
-  return assigned ? 0 : STANDARD_FEE_PERCENT;
+function feePercent() {
+  return 0;
 }
 
 function startZeroFeeJob(db) {

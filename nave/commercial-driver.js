@@ -25,7 +25,7 @@ function mountCommercialDriver(app, db, env = process.env) {
   };
   const eligible = (p) => p?.status === "approved" && p.ear_verified && p.background_check_verified;
   const profile = (id) => timed(db.from("driver_profiles")
-    .select("driver_code,status,ear_verified,background_check_verified").eq("user_id", id).maybeSingle());
+    .select("driver_code,status,ear_verified,background_check_verified,pix_key").eq("user_id", id).maybeSingle());
   async function releaseOk(id, p) {
     if (eligible(p)) return true;
     try { return read(await timed(db.rpc("nave_driver_release_ok", { p_driver: id }))) === true; }
@@ -118,15 +118,27 @@ function mountCommercialDriver(app, db, env = process.env) {
         .eq("ride.status","dispatching").eq("ride.quote_is_test_only",false)
         .order("expires_at").limit(20)),
       timed(db.from("nave_wa_ride_requests")
-        .select("id,status,pickup_label,destination_label,fare_quote_cents,web_passenger_id,pickup_google_confirmed_id,destination_google_confirmed_id")
+        .select("id,status,pickup_label,destination_label,fare_quote_cents,requested_payment_method,web_passenger_id,pickup_google_confirmed_id,destination_google_confirmed_id")
         .eq("accepted_driver_id",id).eq("quote_is_test_only",false)
         .in("status",["accepted","arriving","in_progress"]).maybeSingle()),
     ]);
-    const ride=read(activeRide);
+    let ride=read(activeRide);
+    if(!ride){
+      const done=read(await timed(db.from("nave_wa_ride_requests")
+        .select("id,status,pickup_label,destination_label,fare_quote_cents,requested_payment_method,updated_at")
+        .eq("accepted_driver_id",id).eq("quote_is_test_only",false).eq("status","completed")
+        .order("updated_at",{ascending:false}).limit(1).maybeSingle()));
+      if(done&&["PIX_DRIVER","CASH"].includes(done.requested_payment_method)){
+        const paid=read(await timed(db.rpc("nave_direct_payment_confirmed",{p_ride:done.id})))===true;
+        if(!paid)ride=done;
+      }
+    }
     if(ride){
-      ride.paymentConfirmed=Boolean(read(await timed(db.rpc("nave_prepaid_confirmed",{p_ride:ride.id}))));
-      if(!ride.paymentConfirmed){ride.pickup_label=null;ride.destination_label=null;}
-      if(ride.paymentConfirmed&&ride.pickup_google_confirmed_id&&ride.destination_google_confirmed_id){
+      ride.paymentConfirmed=true;
+      ride.directPaymentConfirmed=ride.status==="completed"
+        ? read(await timed(db.rpc("nave_direct_payment_confirmed",{p_ride:ride.id})))===true
+        : false;
+      if(ride.pickup_google_confirmed_id&&ride.destination_google_confirmed_id){
         ride.pickupNavigation=googleNavigationLink({placeId:ride.pickup_google_confirmed_id});
         ride.destinationNavigation=googleNavigationLink({placeId:ride.destination_google_confirmed_id});
       }
@@ -136,7 +148,7 @@ function mountCommercialDriver(app, db, env = process.env) {
     const photoConsent=webConsentEnabled?Boolean(read(await timed(db.from("nave_web_driver_photo_consent").select("driver_id").eq("driver_id",id).maybeSingle()))):false;
     let fee=null;
     try{fee=read(await timed(db.rpc("nave_driver_fee_status",{p_driver:id})));}catch{fee=null;}
-    return res.json({webConsentEnabled,photoConsent,paymentAvailable:env.NAVE_MP_PAYMENTS==="true"&&env.NAVE_MP_ALLOW_CARD==="true"&&env.NAVE_COMMERCIAL_DISPATCH==="true",tripGpsEnabled:env.NAVE_COMMERCIAL_TRIP_GPS === "true",dispatchEnabled:env.NAVE_COMMERCIAL_DISPATCH === 'true',driverCode:p.driver_code,vehicles:read(vehicleRows),offers:read(offerRows),ride,fee,exceptionUntil:await exceptionUntil(id)});
+    return res.json({webConsentEnabled,photoConsent,paymentAvailable:true,directPay:true,tripGpsEnabled:env.NAVE_COMMERCIAL_TRIP_GPS === "true",dispatchEnabled:env.NAVE_COMMERCIAL_DISPATCH === 'true',driverCode:p.driver_code,pixKey:p.pix_key||"",vehicles:read(vehicleRows),offers:read(offerRows),ride,fee,exceptionUntil:await exceptionUntil(id)});
   }));
 
   app.post("/api/motorista/consentimento-foto-web",protect(async(req,res,id)=>{
@@ -172,6 +184,9 @@ function mountCommercialDriver(app, db, env = process.env) {
     const saved = read(await timed(db.rpc("nave_record_live_position",{
       p_ride:req.params.id,p_driver:id,p_lat:latitude,p_lng:longitude,p_accuracy:accuracy,
     })));
+    if (saved) {
+      try { await timed(db.from("nave_driver_last_position").upsert({driver_id:id,lat:latitude,lng:longitude,accuracy_m:accuracy,sampled_at:new Date().toISOString()},{onConflict:"driver_id"})); } catch {}
+    }
     if (saved && env.NAVE_COMMERCIAL_TRIP_GPS === "true" && accuracy <= 50) {
       try { await timed(db.rpc("nave_record_trip_gps",{p_ride:req.params.id,p_driver:id,p_lat:latitude,p_lng:longitude,p_accuracy:accuracy})); } catch {}
     }
@@ -207,6 +222,51 @@ function mountCommercialDriver(app, db, env = process.env) {
     })));
     if (!data) return res.status(409).json({error:"Oferta indisponível ou cadastro não aprovado."});
     return res.json({rideId:data,status:"accepted"});
+  }));
+
+  app.post("/api/motorista/chave-pix", protect(async (req,res,id) => {
+    if (!await releaseOk(id, read(await profile(id)))) return res.sendStatus(403);
+    const key = typeof req.body?.pixKey === "string" ? req.body.pixKey.trim() : "";
+    if (key.length < 3 || key.length > 140) return res.sendStatus(400);
+    read(await timed(db.from("driver_profiles").update({pix_key:key}).eq("user_id",id)));
+    return res.json({pixKey:key});
+  }));
+
+  app.post("/api/motorista/corridas/:id/recebido", protect(async (req,res,id) => {
+    if (!UUID.test(req.params.id)) return res.sendStatus(400);
+    const result = read(await timed(db.rpc("nave_confirm_direct_payment",{p_ride:req.params.id,p_driver:id})));
+    if (result !== "confirmed") return res.sendStatus(409);
+    return res.json({confirmed:true});
+  }));
+
+  app.post("/api/motorista/diaria", protect(async (req,res,id) => {
+    if (!await releaseOk(id, read(await profile(id)))) return res.sendStatus(403);
+    const mime = req.body?.mime, receipt = req.body?.receiptBase64;
+    if (!["image/jpeg","image/png","application/pdf"].includes(mime) || typeof receipt !== "string" || receipt.length < 32 || receipt.length > 180000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(receipt)) return res.sendStatus(400);
+    let fee;
+    try { fee = read(await timed(db.rpc("nave_driver_fee_status",{p_driver:id}))); }
+    catch { return res.sendStatus(503); }
+    if (!fee?.billingEnabled || fee.assignedToday || fee.dailyPaidToday) return res.sendStatus(409);
+    const day = fee.day;
+    const prior = read(await timed(db.from("nave_daily_fee_payments").select("id,status").eq("driver_id",id).eq("day",day).maybeSingle()));
+    if (prior?.status === "confirmed") return res.sendStatus(409);
+    const row = {driver_id:id,day,amount_cents:Number(fee.dailyFeeCents)||2000,status:"pending",receipt_mime:mime,receipt_base64:receipt,submitted_at:new Date().toISOString(),reviewed_at:null,reviewed_by:null};
+    if (prior) read(await timed(db.from("nave_daily_fee_payments").update(row).eq("id",prior.id)));
+    else read(await timed(db.from("nave_daily_fee_payments").insert(row)));
+    const saved = read(await timed(db.from("nave_daily_fee_payments").select("id").eq("driver_id",id).eq("day",day).maybeSingle()));
+    await timed(db.from("nave_daily_fee_audit").insert({payment_id:saved?.id||null,driver_id:id,actor_id:id,action:"submitted",detail:"Comprovante da diária enviado"}));
+    return res.json({pending:true});
+  }));
+
+  app.post("/api/motorista/posicao", protect(async (req,res,id) => {
+    const {latitude,longitude,accuracy} = req.body || {};
+    if (![latitude,longitude,accuracy].every(Number.isFinite) || Math.abs(latitude)>90 || Math.abs(longitude)>180 || accuracy<0 || accuracy>80) return res.sendStatus(400);
+    if (!await releaseOk(id, read(await profile(id)))) return res.sendStatus(403);
+    const present = read(await timed(db.from("nave_driver_presence").select("driver_id").eq("driver_id",id).gt("available_until",new Date().toISOString()).maybeSingle()));
+    const busy = read(await timed(db.from("nave_wa_ride_requests").select("id").eq("accepted_driver_id",id).eq("quote_is_test_only",false).in("status",["accepted","arriving","in_progress"]).maybeSingle()));
+    if (!present && !busy) return res.sendStatus(409);
+    read(await timed(db.from("nave_driver_last_position").upsert({driver_id:id,lat:latitude,lng:longitude,accuracy_m:accuracy,sampled_at:new Date().toISOString()},{onConflict:"driver_id"})));
+    return res.json({saved:true});
   }));
 }
 

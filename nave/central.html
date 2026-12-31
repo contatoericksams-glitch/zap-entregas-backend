@@ -7,6 +7,7 @@
 <link rel="apple-touch-icon" href="/static/brand/nave-icon-180.png">
 <link rel="stylesheet" href="/static/brand/brand.css">
 <link rel="stylesheet" href="/central/assets/style.css">
+<link rel="stylesheet" href="/central/assets/live.css">
 <script defer src="/central/assets/app.js"></script>
 </head>
 <body>
@@ -34,8 +35,9 @@
   <div class="hero"><div><p class="eyebrow">CENTRAL DE MOBILIDADE</p><h1>Visão operacional</h1><p>Revisão de documentos, corridas, recebimentos e auditoria.</p></div><div class="signals"><span id="dispatch-state" class="pill"></span><span id="credential-state" class="pill"></span></div></div>
   <p class="guard" id="temporary-guard" hidden>Acesso temporário restrito: somente a inscrição específica e a autorização única do convite para criar PIN. Documentos, corridas, pagamentos, demais cadastros e decisões continuam bloqueados.</p>
   <p class="guard">A aprovação documental não é autorização para operar. A plataforma depende de credenciamento, documentos vigentes e liberação do serviço. Não aprovar o próprio cadastro.</p>
-  <nav aria-label="Áreas da Central" id="tabs"><button type="button" data-tab="motoristas" class="active">Motoristas</button><button type="button" data-tab="inscricoes">Inscrições e PIN</button><button type="button" data-tab="corridas">Corridas, pagamento e repasse</button><button type="button" data-tab="taxa-zero">Taxa zero</button><button type="button" data-tab="auditoria">Auditoria</button></nav>
-  <section class="card"><div class="row"><h2 id="tab-title">Motoristas</h2><button class="quiet" type="button" id="refresh">Atualizar</button></div>
+  <nav aria-label="Áreas da Central" id="tabs"><button type="button" data-tab="ao-vivo" class="active">Motoristas ao vivo</button><button type="button" data-tab="motoristas">Motoristas</button><button type="button" data-tab="inscricoes">Inscrições e PIN</button><button type="button" data-tab="corridas">Corridas, pagamento e repasse</button><button type="button" data-tab="taxa-zero">Taxa zero</button><button type="button" data-tab="diaria">Diária</button><button type="button" data-tab="auditoria">Auditoria</button></nav>
+  <section id="live-root" hidden></section>
+  <section class="card" id="tab-card"><div class="row"><h2 id="tab-title">Motoristas</h2><button class="quiet" type="button" id="refresh">Atualizar</button></div>
     <p class="muted" id="tab-description"></p><div id="results"></div>
     <div class="pagination"><button id="prev" class="quiet" type="button">Anterior</button><span id="page">Página 1</span><button id="next" type="button" class="quiet">Próxima</button></div>
   </section>

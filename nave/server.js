@@ -49,7 +49,7 @@ const handlePassengerMessage = supabase ? createPassengerFlow(supabase,{paymentR
 const handleFullAiPilot = createFullAiPilot({env:process.env,fetcher:fetch});
 
 app.use(express.json({
-  limit: "128kb",
+  limit: "256kb",
   verify: (req, _res, buf) => { req.rawBody = Buffer.from(buf); },
 }));
 

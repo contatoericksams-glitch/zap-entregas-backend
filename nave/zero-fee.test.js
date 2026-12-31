@@ -88,8 +88,8 @@ test("no empate de horas, a aprovação mais antiga vem primeiro", () => {
   assert.equal(chosen[0].id, "antes");
 });
 
-test("com o programa desligado a taxa do dia é 15%", () => {
-  assert.equal(feePercent({ programEnabled: false, assigned: true }), 15);
+test("a corrida não gera comissão percentual", () => {
+  assert.equal(feePercent({ programEnabled: false, assigned: true }), 0);
   assert.equal(feePercent({ programEnabled: true, assigned: true }), 0);
-  assert.equal(feePercent({ programEnabled: true, assigned: false }), 15);
+  assert.equal(feePercent({ programEnabled: true, assigned: false }), 0);
 });

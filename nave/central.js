@@ -1,9 +1,10 @@
 "use strict";
 const path=require("node:path");
-const {createHash,randomBytes}=require("node:crypto");
+const {createHash,randomBytes,createDecipheriv}=require("node:crypto");
 const {createClient}=require("@supabase/supabase-js");
 const {createPassengerIncident}=require("./passenger-incident");
-const {saoPauloDay}=require("./zero-fee");
+const {saoPauloDay,shiftDay,onlineSecondsForDay}=require("./zero-fee");
+const {loadLatestDriverPhoto}=require("./driver-card");
 const ORIGIN="https://nave-whatsapp-backend.onrender.com";
 const COOKIE="__Host-nave-central";
 const OTP_COOKIE="__Host-nave-central-otp";
@@ -49,7 +50,7 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
   }
   const security=res=>res.set({
     "Cache-Control":"no-store, private",
-    "Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'",
+    "Content-Security-Policy":"default-src 'none'; script-src 'self' https://maps.googleapis.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; connect-src 'self' https://maps.googleapis.com; img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://maps.gstatic.com https://maps.googleapis.com; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'",
     "Referrer-Policy":"no-referrer",
     "X-Frame-Options":"DENY",
     "X-Content-Type-Options":"nosniff",
@@ -158,7 +159,7 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
     const s=await check(req,res,true,allowTemporary);if(!s)return;
     return fn(req,res,s);
   },{post});
-  for(const [url,file,type] of [["/central","central.html","html"],["/central/assets/app.js","central-app.js","js"],["/central/assets/style.css","central.css","css"]]){
+  for(const [url,file,type] of [["/central","central.html","html"],["/central/assets/app.js","central-app.js","js"],["/central/assets/style.css","central.css","css"],["/central/assets/live.css","central-live.css","css"]]){
     app.get(url,(req,res)=>{
       security(res);if(!ready())return res.sendStatus(404);
       if(url==="/central"&&req.path==="/central")return res.redirect(308,"/central/");
@@ -339,7 +340,7 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
   app.get("/central/api/motoristas/:id",protect(async(req,res,s)=>{
     const id=req.params.id;if(!UUID.test(id))return res.sendStatus(400);
     const [p,n,vehicles,documents]=await Promise.all([
-      timed(db.from("driver_profiles").select("user_id,driver_code,status,ear_verified,background_check_verified,submitted_at,reviewed_at").eq("user_id",id).maybeSingle()),
+      timed(db.from("driver_profiles").select("user_id,driver_code,status,ear_verified,background_check_verified,submitted_at,reviewed_at,pix_key").eq("user_id",id).maybeSingle()),
       timed(db.from("user_profiles").select("display_name").eq("user_id",id).maybeSingle()),
       timed(db.from("vehicles").select("id,make,model,model_year,plate,powertrain,status").eq("driver_id",id).order("created_at",{ascending:false}).limit(100)),
       timed(db.from("driver_documents").select("id,document_type,review_status,uploaded_at,reviewed_at").eq("driver_id",id).order("uploaded_at",{ascending:false}).order("id",{ascending:false}).limit(500)),
@@ -448,20 +449,21 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
     const rows=read(rideQuery);
     const ids=rows.map(x=>x.id);
     if(!ids.length)return respond(res,rows,page);
-    const [orders,paid,receipts]=await Promise.all([
+    const [orders,paid,receipts,direct]=await Promise.all([
       timed(db.from("nave_mp_orders").select("ride_id,status,amount_cents,payment_choice,payment_reference,provider_status_at").in("ride_id",ids)),
       timed(db.from("nave_wa_payment_reconciliations").select("ride_id,provider,amount_cents,payment_method,pix_reference,paid_at").in("ride_id",ids)),
       timed(db.from("nave_ride_receipts").select("ride_id,delivery_state,issued_at").in("ride_id",ids)),
+      timed(db.from("nave_direct_ride_payments").select("ride_id,method,amount_cents,confirmed_at").in("ride_id",ids)),
     ]);
-    const orderMap=new Map(read(orders).map(x=>[x.ride_id,x])),paidMap=new Map(read(paid).map(x=>[x.ride_id,x])),receiptMap=new Map(read(receipts).map(x=>[x.ride_id,x]));
+    const orderMap=new Map(read(orders).map(x=>[x.ride_id,x])),paidMap=new Map(read(paid).map(x=>[x.ride_id,x])),receiptMap=new Map(read(receipts).map(x=>[x.ride_id,x])),directMap=new Map((read(direct)||[]).map(x=>[x.ride_id,x]));
     const result=rows.map(r=>{
-      const o=orderMap.get(r.id),p=paidMap.get(r.id),rec=receiptMap.get(r.id);
+      const o=orderMap.get(r.id),p=paidMap.get(r.id),rec=receiptMap.get(r.id),directPay=directMap.get(r.id);
       const confirmed=!!(o?.status==="paid"&&p?.provider==="mercado_pago"&&p.payment_method===o.payment_choice&&p.payment_method===r.requested_payment_method&&
         p.pix_reference&&p.pix_reference===o.payment_reference&&Number(p.amount_cents)===Number(o.amount_cents)&&Number(p.amount_cents)===Number(r.fare_quote_cents));
       const payment=o?{status:o.status,choice:o.payment_choice,amount_cents:o.amount_cents,confirmed,confirmed_at:confirmed?p.paid_at:null}:null;
       const {web_passenger_id,...publicRide}=r;
-      return {...publicRide,incident_available:incident.ready()&&Boolean(web_passenger_id&&r.accepted_driver_id)&&r.accepted_driver_id!==s.user&&web_passenger_id!==s.user&&["accepted","arriving","in_progress","completed","cancelled"].includes(r.status),payment,receipt_state:rec?.delivery_state||null,receipt_issued_at:rec?.issued_at||null,
-        payout_status:r.status==="completed"&&confirmed?"awaiting_financial_reconciliation":"not_eligible"};
+      return {...publicRide,incident_available:incident.ready()&&Boolean(web_passenger_id&&r.accepted_driver_id)&&r.accepted_driver_id!==s.user&&web_passenger_id!==s.user&&["accepted","arriving","in_progress","completed","cancelled"].includes(r.status),payment,direct_payment:directPay||null,receipt_state:rec?.delivery_state||null,receipt_issued_at:rec?.issued_at||null,
+        payout_status:directPay?"paid_direct_to_driver":r.status==="completed"&&confirmed?"awaiting_financial_reconciliation":"not_eligible"};
     });
     return respond(res,result,page);
   }));
@@ -537,6 +539,265 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
       throw result.error;
     }
     return res.json({saved:true});
+  },true));
+
+  app.get("/central/api/ao-vivo",protect(async(_req,res)=>{
+    const now=new Date();
+    const day=saoPauloDay(now);
+    try{read(await timed(db.rpc("nave_close_stale_online_sessions")));}catch{}
+    try{read(await timed(db.rpc("nave_assign_zero_fee_day",{p_day:day})));}catch{}
+    const [drivers,sessions,presence,rides,positions,live,assigned,zeroSettings,feeSettings,payments,vehicles,names,ops]=await Promise.all([
+      timed(db.from("driver_profiles").select("user_id,driver_code,status,pix_key").in("status",["pending","under_review","approved"]).limit(300)),
+      timed(db.from("nave_driver_online_sessions").select("driver_id,started_at,last_heartbeat_at,ended_at").gte("last_heartbeat_at",new Date(now.getTime()-8*86400000).toISOString()).limit(4000)),
+      timed(db.from("nave_driver_presence").select("driver_id,vehicle_id,available_until").gt("available_until",now.toISOString()).limit(300)),
+      timed(db.from("nave_wa_ride_requests").select("accepted_driver_id,accepted_vehicle_id,status").eq("quote_is_test_only",false).in("status",["accepted","arriving","in_progress"]).limit(300)),
+      timed(db.from("nave_driver_last_position").select("driver_id,lat,lng,sampled_at").limit(300)),
+      timed(db.from("nave_ride_live_position").select("driver_id,lat,lng,sampled_at").limit(300)),
+      timed(db.from("nave_zero_fee_assignments").select("driver_id").eq("day",day).limit(200)),
+      timed(db.from("nave_zero_fee_settings").select("slot_count,hour_threshold").eq("singleton",true).maybeSingle()),
+      timed(db.from("nave_daily_fee_settings").select("billing_enabled,daily_fee_cents").eq("singleton",true).maybeSingle()),
+      timed(db.from("nave_daily_fee_payments").select("driver_id,status").eq("day",day).limit(300)),
+      timed(db.from("vehicles").select("id,driver_id,make,model,plate,status").limit(400)),
+      timed(db.from("user_profiles").select("user_id,display_name,phone_e164").limit(400)),
+      timed(db.from("nave_ops_settings").select("roster_size").eq("singleton",true).maybeSingle()),
+    ]);
+    const driverRows=read(drivers)||[];
+    const sessionRows=read(sessions)||[];
+    const presenceBy=new Map((read(presence)||[]).map(x=>[x.driver_id,x]));
+    const rideBy=new Map((read(rides)||[]).filter(x=>x.accepted_driver_id).map(x=>[x.accepted_driver_id,x]));
+    const posBy=new Map();
+    for(const row of [...(read(positions)||[]),...(read(live)||[])]){
+      const prev=posBy.get(row.driver_id);
+      if(!prev||Date.parse(row.sampled_at)>Date.parse(prev.sampled_at))posBy.set(row.driver_id,row);
+    }
+    const assignedSet=new Set((read(assigned)||[]).map(x=>x.driver_id));
+    const payBy=new Map((read(payments)||[]).map(x=>[x.driver_id,x.status]));
+    const vehicleBy=new Map();
+    for(const car of read(vehicles)||[]){
+      const prev=vehicleBy.get(car.driver_id);
+      if(!prev||(car.status==="approved"&&prev.status!=="approved"))vehicleBy.set(car.driver_id,car);
+    }
+    const nameBy=new Map((read(names)||[]).map(x=>[x.user_id,x]));
+    const sessionsBy=new Map();
+    for(const row of sessionRows){
+      const list=sessionsBy.get(row.driver_id)||[];
+      list.push({startedAt:row.started_at,lastHeartbeatAt:row.last_heartbeat_at,endedAt:row.ended_at});
+      sessionsBy.set(row.driver_id,list);
+    }
+    const billing=read(feeSettings)?.billing_enabled===true;
+    const slots=Number(read(zeroSettings)?.slot_count)||20;
+    const hoursGoal=Number(read(zeroSettings)?.hour_threshold)||6;
+    const rows=driverRows.map(driver=>{
+      const id=driver.user_id;
+      const ride=rideBy.get(id);
+      const present=presenceBy.get(id);
+      const open=(sessionsBy.get(id)||[]).find(s=>!s.endedAt&&Date.parse(s.lastHeartbeatAt)>now.getTime()-120000);
+      const liveStatus=ride?"on_ride":(present||open)?"free":"offline";
+      const status=["pending","under_review"].includes(driver.status)?"review":liveStatus;
+      const lastSession=(sessionsBy.get(id)||[]).slice().sort((a,b)=>Date.parse(b.lastHeartbeatAt)-Date.parse(a.lastHeartbeatAt))[0];
+      const pos=posBy.get(id);
+      const lastSeen=lastSession?.lastHeartbeatAt||pos?.sampled_at||null;
+      const car=vehicleBy.get(id);
+      let feeStatus="billing_off";
+      if(assignedSet.has(id))feeStatus="zero_fee";
+      else if(!billing)feeStatus="billing_off";
+      else if(payBy.get(id)==="confirmed")feeStatus="daily_paid";
+      else feeStatus="daily_pending";
+      return {
+        id,name:nameBy.get(id)?.display_name||"Motorista",code:driver.driver_code||"",
+        vehicle:[car?.make,car?.model].filter(Boolean).join(" "),plate:car?.plate||"",
+        status,liveStatus,reviewStatus:driver.status,lastSeenAt:lastSeen,onlineSecondsToday:onlineSecondsForDay(sessionsBy.get(id)||[],day,now),
+        hourThreshold:hoursGoal,feeStatus,hasPhoto:true,
+        lat:liveStatus==="offline"||status==="review"?null:(pos?Number(pos.lat):null),
+        lng:liveStatus==="offline"||status==="review"?null:(pos?Number(pos.lng):null),
+      };
+    }).sort((a,b)=>b.onlineSecondsToday-a.onlineSecondsToday||a.name.localeCompare(b.name,"pt-BR"));
+    const rosterEnv=Number(env.NAVE_DRIVER_ROSTER_SIZE);
+    const rosterSize=Number.isInteger(rosterEnv)&&rosterEnv>=1&&rosterEnv<=200?rosterEnv:(Number(read(ops)?.roster_size)||30);
+    const slotsRoster=rows.slice();
+    while(slotsRoster.length<rosterSize)slotsRoster.push({vacant:true,id:"vaga-"+slotsRoster.length,name:"Vaga disponível",status:"vacant"});
+    const online=rows.filter(r=>r.liveStatus!=="offline").length;
+    const onRide=rows.filter(r=>r.liveStatus==="on_ride").length;
+    const mapsJsKey=/^AIza[0-9A-Za-z_-]{20,}$/.test(env.NAVE_GOOGLE_MAPS_JS_KEY||"")?env.NAVE_GOOGLE_MAPS_JS_KEY:"";
+    return res.json({
+      updatedAt:now.toISOString(),day,rosterSize,filled:rows.length,
+      summary:{online,onRide,free:Math.max(0,online-onRide),zeroFeeRemaining:Math.max(0,slots-assignedSet.size),zeroFeeSlots:slots},
+      map:{provider:mapsJsKey?"google":"carto",mapsJsKey:mapsJsKey||undefined,center:{lat:-24.7136,lng:-53.7431},zoom:13},
+      drivers:slotsRoster,hasMore:false,page:0,rows:[]
+    });
+  }));
+
+  function shortAddress(label){
+    const text=String(label||"").trim();
+    if(!text)return "Endereço";
+    const head=text.split(" - ")[0].trim();
+    return head.length>42?head.slice(0,40)+"…":head;
+  }
+  function rideStatusGroup(status){
+    if(["accepted","arriving","in_progress","dispatching"].includes(status))return "em andamento";
+    if(status==="completed")return "concluída";
+    if(["cancelled","canceled","expired"].includes(status))return "cancelada";
+    return status||"—";
+  }
+  async function passengerFirstName(userId){
+    if(!UUID.test(userId||"")||!/^[a-f0-9]{64}$/i.test(env.NAVE_PASSENGER_PROFILE_KEY||""))return null;
+    try{
+      const row=read(await timed(db.from("nave_passenger_private_profiles").select("encrypted_fields,expires_at,purge_started_at").eq("auth_user_id",userId).maybeSingle()));
+      if(!row||row.purge_started_at||!(Date.parse(row.expires_at)>Date.now()))return null;
+      const bytes=Buffer.from(row.encrypted_fields,"base64");
+      if(bytes.length<29)return null;
+      const decipher=createDecipheriv("aes-256-gcm",Buffer.from(env.NAVE_PASSENGER_PROFILE_KEY,"hex"),bytes.subarray(0,12));
+      decipher.setAAD(Buffer.from("nave-passenger-v1|"+userId+"|fields"));decipher.setAuthTag(bytes.subarray(12,28));
+      const fields=JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)),decipher.final()]).toString("utf8"));
+      const first=String(fields.name||"").trim().split(/\s+/)[0];
+      return first||null;
+    }catch{return null;}
+  }
+  app.get("/central/api/ao-vivo/corridas",protect(async(req,res)=>{
+    const page=getPage(req);if(page===null)return res.sendStatus(400);
+    const q=typeof req.query.q==="string"?req.query.q.trim().slice(0,80):"";
+    const size=20;
+    let query=db.from("nave_wa_ride_requests").select("id,ride_number,status,created_at,updated_at,accepted_at,accepted_driver_id,accepted_vehicle_id,fare_quote_cents,pickup_label,destination_label,requested_payment_method,pickup_google_confirmed_id,destination_google_confirmed_id").eq("quote_is_test_only",false).order("created_at",{ascending:false}).order("id",{ascending:false});
+    const fetched=read(await timed(query.range(0,399)))||[];
+    const driverIds=[...new Set(fetched.map(r=>r.accepted_driver_id).filter(Boolean))];
+    const vehicleIds=[...new Set(fetched.map(r=>r.accepted_vehicle_id).filter(Boolean))];
+    const [names,cars]=await Promise.all([
+      driverIds.length?timed(db.from("user_profiles").select("user_id,display_name").in("user_id",driverIds)):Promise.resolve({data:[]}),
+      vehicleIds.length?timed(db.from("vehicles").select("id,plate").in("id",vehicleIds)):Promise.resolve({data:[]}),
+    ]);
+    const nameBy=new Map((read(names)||[]).map(x=>[x.user_id,x.display_name]));
+    const plateBy=new Map((read(cars)||[]).map(x=>[x.id,x.plate]));
+    const needle=q.toLowerCase().replace(/^#/,"");
+    const filtered=fetched.map(r=>({
+      id:r.id,number:r.ride_number,status:r.status,statusLabel:rideStatusGroup(r.status),
+      createdAt:r.created_at,driverName:r.accepted_driver_id?(nameBy.get(r.accepted_driver_id)||"Motorista"):"Sem motorista",
+      plate:r.accepted_vehicle_id?(plateBy.get(r.accepted_vehicle_id)||""):"",
+      pickup:r.pickup_label||"",destination:r.destination_label||"",
+      route:shortAddress(r.pickup_label)+" → "+shortAddress(r.destination_label),
+      fareCents:r.fare_quote_cents,
+    })).filter(r=>!needle||String(r.number||"").includes(needle)||r.driverName.toLowerCase().includes(needle)||String(r.plate||"").toLowerCase().includes(needle)||r.id.startsWith(needle));
+    const start=page*size;
+    return res.json({rows:filtered.slice(start,start+size),hasMore:filtered.length>start+size,page});
+  }));
+
+  app.get("/central/api/ao-vivo/corridas/:id",protect(async(req,res)=>{
+    const id=req.params.id;if(!UUID.test(id))return res.sendStatus(400);
+    const ride=read(await timed(db.from("nave_wa_ride_requests").select("id,ride_number,status,created_at,updated_at,accepted_at,accepted_driver_id,accepted_vehicle_id,fare_quote_cents,pickup_label,destination_label,requested_payment_method,web_passenger_id,pickup_google_confirmed_id,destination_google_confirmed_id").eq("id",id).eq("quote_is_test_only",false).maybeSingle()));
+    if(!ride)return res.sendStatus(404);
+    const [name,car,pay,points,live]=await Promise.all([
+      ride.accepted_driver_id?timed(db.from("user_profiles").select("display_name").eq("user_id",ride.accepted_driver_id).maybeSingle()):Promise.resolve({data:null}),
+      ride.accepted_vehicle_id?timed(db.from("vehicles").select("make,model,plate").eq("id",ride.accepted_vehicle_id).maybeSingle()):Promise.resolve({data:null}),
+      timed(db.from("nave_direct_ride_payments").select("method,amount_cents,confirmed_at").eq("ride_id",id).maybeSingle()),
+      timed(db.from("nave_ride_track_points").select("pickup_lat,pickup_lng,destination_lat,destination_lng").eq("ride_id",id).maybeSingle()),
+      timed(db.from("nave_ride_live_position").select("lat,lng,sampled_at").eq("ride_id",id).maybeSingle()),
+    ]);
+    const vehicle=read(car);
+    const method=ride.requested_payment_method==="CASH"?"Dinheiro ao motorista":ride.requested_payment_method==="PIX_DRIVER"?"Pix ao motorista":(ride.requested_payment_method||"Não definido");
+    const track=read(points);
+    return res.json({
+      id:ride.id,number:ride.ride_number,status:ride.status,statusLabel:rideStatusGroup(ride.status),
+      passengerFirstName:await passengerFirstName(ride.web_passenger_id),
+      driverName:read(name)?.display_name||null,vehicle:[vehicle?.make,vehicle?.model].filter(Boolean).join(" "),plate:vehicle?.plate||"",
+      pickup:ride.pickup_label||"Endereço não registrado",destination:ride.destination_label||"Endereço não registrado",
+      fareCents:ride.fare_quote_cents,paymentMethod:method,payment:read(pay)||null,
+      timeline:[
+        {label:"Pedido",at:ride.created_at},
+        ride.accepted_at?{label:"Motorista aceitou",at:ride.accepted_at}:null,
+        {label:rideStatusGroup(ride.status),at:ride.updated_at},
+      ].filter(Boolean),
+      map:{
+        pickup:track?.pickup_lat!=null?{lat:Number(track.pickup_lat),lng:Number(track.pickup_lng)}:null,
+        destination:track?.destination_lat!=null?{lat:Number(track.destination_lat),lng:Number(track.destination_lng)}:null,
+        driver:read(live)?{lat:Number(read(live).lat),lng:Number(read(live).lng)}:null,
+      },
+    });
+  }));
+
+  app.get("/central/api/ao-vivo/:id",protect(async(req,res,s)=>{
+    const id=req.params.id;if(!UUID.test(id))return res.sendStatus(400);
+    const now=new Date();
+    const day=saoPauloDay(now);
+    const sessions=read(await timed(db.from("nave_driver_online_sessions").select("started_at,last_heartbeat_at,ended_at").eq("driver_id",id).gte("last_heartbeat_at",new Date(now.getTime()-8*86400000).toISOString()).limit(400)))||[];
+    const mapped=sessions.map(s=>({startedAt:s.started_at,lastHeartbeatAt:s.last_heartbeat_at,endedAt:s.ended_at}));
+    const history=[];
+    for(let i=0;i<7;i++){
+      const d=shiftDay(day,-i);
+      history.push({day:d,onlineSeconds:onlineSecondsForDay(mapped,d,now)});
+    }
+    const [profile,name,vehicles,documents,fee,pay]=await Promise.all([
+      timed(db.from("driver_profiles").select("user_id,driver_code,status,pix_key,submitted_at").eq("user_id",id).maybeSingle()),
+      timed(db.from("user_profiles").select("display_name,phone_e164").eq("user_id",id).maybeSingle()),
+      timed(db.from("vehicles").select("id,make,model,model_year,plate,powertrain,status").eq("driver_id",id).order("created_at",{ascending:false}).limit(20)),
+      timed(db.from("driver_documents").select("id,document_type,review_status,uploaded_at,reviewed_at").eq("driver_id",id).order("uploaded_at",{ascending:false}).order("id",{ascending:false}).limit(500)),
+      timed(db.from("nave_daily_fee_settings").select("billing_enabled").eq("singleton",true).maybeSingle()),
+      timed(db.from("nave_daily_fee_payments").select("id,status,amount_cents").eq("driver_id",id).eq("day",day).maybeSingle()),
+    ]);
+    const row=read(profile);if(!row)return res.sendStatus(404);
+    const latest=new Map();for(const doc of read(documents)||[])if(!latest.has(doc.document_type))latest.set(doc.document_type,doc);
+    const required=Object.entries(TYPES).map(([key,label])=>({type:key,label,document:latest.get(key)||null}));
+    const phone=read(name)?.phone_e164;
+    const current=await activeException(id);
+    return res.json({
+      id,history,
+      profile:{...row,display_name:read(name)?.display_name||"Cadastro",phone_masked:phone?"+••••••"+String(phone).slice(-4):"—",own:id===s.user,exception_until:current?.expires_at||null},
+      master:await isMaster(s.user),
+      vehicles:read(vehicles)||[],required,
+      documentComplete:required.every(x=>x.document?.review_status==="approved"),
+      exception:current?{expires_at:current.expires_at,reason:current.reason,missing_documents:current.missing_documents}:null,
+      billingEnabled:read(fee)?.billing_enabled===true,
+      dailyPayment:read(pay)||null,
+    });
+  }));
+
+  app.get("/central/api/ao-vivo/:id/foto",protect(async(req,res)=>{
+    const id=req.params.id;if(!UUID.test(id))return res.sendStatus(400);
+    const photo=await loadLatestDriverPhoto(db,id);
+    if(!photo?.jpeg)return res.sendStatus(404);
+    res.set("Content-Type","image/jpeg");
+    return res.send(photo.jpeg);
+  }));
+
+  app.post("/central/api/ao-vivo/vagas",protect(async(req,res,s)=>{
+    const size=req.body?.rosterSize;
+    if(!Number.isInteger(size)||size<1||size>200)return res.sendStatus(400);
+    read(await timed(db.from("nave_ops_settings").upsert({singleton:true,roster_size:size,updated_at:new Date().toISOString(),updated_by:s.user},{onConflict:"singleton"})));
+    return res.json({saved:true,rosterSize:size});
+  },true));
+
+  app.get("/central/api/diaria",protect(async(_req,res)=>{
+    const day=saoPauloDay(new Date());
+    const settings=read(await timed(db.from("nave_daily_fee_settings").select("billing_enabled,daily_fee_cents,nave_pix_key,updated_at").eq("singleton",true).maybeSingle()));
+    const pending=read(await timed(db.from("nave_daily_fee_payments").select("id,driver_id,day,amount_cents,status,submitted_at,receipt_mime").eq("status","pending").order("submitted_at",{ascending:false}).limit(100)))||[];
+    const ids=pending.map(x=>x.driver_id);
+    const names=ids.length?read(await timed(db.from("user_profiles").select("user_id,display_name").in("user_id",ids))):[];
+    const nameBy=new Map((names||[]).map(x=>[x.user_id,x.display_name]));
+    return res.json({day,settings:settings||{billing_enabled:false,daily_fee_cents:2000,nave_pix_key:""},pending:pending.map(x=>({...x,display_name:nameBy.get(x.driver_id)||"Motorista"})),rows:[],hasMore:false,page:0});
+  }));
+
+  app.post("/central/api/diaria",protect(async(req,res,s)=>{
+    const billing=req.body?.billingEnabled, cents=req.body?.dailyFeeCents, pix=typeof req.body?.navePixKey==="string"?req.body.navePixKey.trim():null;
+    if(typeof billing!=="boolean"||!Number.isInteger(cents)||cents<0||cents>100000||pix===null||pix.length>140)return res.sendStatus(400);
+    read(await timed(db.from("nave_daily_fee_settings").update({billing_enabled:billing,daily_fee_cents:cents,nave_pix_key:pix,updated_at:new Date().toISOString(),updated_by:s.user}).eq("singleton",true)));
+    await timed(db.from("nave_daily_fee_audit").insert({driver_id:s.user,actor_id:s.user,action:"settings",detail:billing?"Cobrança da diária ligada":"Cobrança da diária desligada"}));
+    return res.json({saved:true});
+  },true));
+
+  app.get("/central/api/diaria/:id/comprovante",protect(async(req,res)=>{
+    const id=req.params.id;if(!UUID.test(id))return res.sendStatus(400);
+    const row=read(await timed(db.from("nave_daily_fee_payments").select("receipt_mime,receipt_base64").eq("id",id).maybeSingle()));
+    if(!row)return res.sendStatus(404);
+    res.set("Content-Type",row.receipt_mime);
+    return res.send(Buffer.from(row.receipt_base64,"base64"));
+  }));
+
+  app.post("/central/api/diaria/:id/decidir",protect(async(req,res,s)=>{
+    const id=req.params.id,decision=req.body?.decision;
+    if(!UUID.test(id)||!["confirmed","rejected"].includes(decision)||req.body?.reviewed!==true)return res.sendStatus(400);
+    const row=read(await timed(db.from("nave_daily_fee_payments").select("id,driver_id,status").eq("id",id).maybeSingle()));
+    if(!row||row.status!=="pending")return res.sendStatus(409);
+    read(await timed(db.from("nave_daily_fee_payments").update({status:decision,reviewed_at:new Date().toISOString(),reviewed_by:s.user}).eq("id",id).eq("status","pending")));
+    await timed(db.from("nave_daily_fee_audit").insert({payment_id:id,driver_id:row.driver_id,actor_id:s.user,action:decision,detail:decision==="confirmed"?"Pagamento da diária confirmado":"Pagamento da diária rejeitado"}));
+    return res.json({reviewed:true});
   },true));
 
   app.get("/central/api/auditoria",protect(async(req,res)=>{

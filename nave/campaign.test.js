@@ -66,7 +66,8 @@ test("páginas de campanha existem e não trazem ID fixo", () => {
   assert.match(conditions, /20 vagas de taxa zero por dia/);
   assert.match(conditions, /pelo menos 6 horas online no dia anterior/);
   assert.match(conditions, /há mais tempo sem taxa zero/);
-  assert.match(conditions, /taxa normal da plataforma é 15%/);
+  assert.match(conditions, /diária é R\$ 20,00/);
+  assert.doesNotMatch(conditions, /15%/);
   assert.match(conditions, /tempo indeterminado/);
   assert.match(conditions, /aviso prévio/);
   assert.match(conditions, /não são garantidas/);
@@ -87,7 +88,8 @@ test("páginas de campanha existem e não trazem ID fixo", () => {
     assert.match(src, /20 vagas de taxa zero por dia/);
     assert.match(src, /pelo menos 6 horas online no dia anterior/);
     assert.match(src, /há mais tempo sem taxa zero/);
-    assert.match(src, /taxa normal é 15%/);
+    assert.match(src, /diária é R\$ 20,00/);
+    assert.doesNotMatch(src, /15%/);
     assert.match(src, /tempo indeterminado/);
     assert.match(src, /aviso prévio/);
     assert.match(src, /não são garantidas/);
