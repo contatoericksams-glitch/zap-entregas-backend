@@ -3,6 +3,7 @@ const path=require("node:path");
 const {createHash,randomBytes,timingSafeEqual}=require("node:crypto");
 const {createClient}=require("@supabase/supabase-js");
 const {createPassengerIncident}=require("./passenger-incident");
+const {saoPauloDay}=require("./zero-fee");
 const ORIGIN="https://nave-whatsapp-backend.onrender.com";
 const COOKIE="__Host-nave-central";
 const RECOVERY_COOKIE="__Host-nave-central-recovery";
@@ -360,7 +361,10 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
 
   app.get("/central/api/corridas",protect(async(req,res,s)=>{
     const page=getPage(req);if(page===null)return res.sendStatus(400);
-    const rows=read(await paged(db.from("nave_wa_ride_requests").select("id,status,created_at,updated_at,accepted_at,accepted_driver_id,accepted_vehicle_id,fare_quote_cents,route_distance_m,requested_payment_method,web_passenger_id").eq("quote_is_test_only",false).order("created_at",{ascending:false}).order("id"),page));
+    const rideSelect="id,status,created_at,updated_at,accepted_at,accepted_driver_id,accepted_vehicle_id,fare_quote_cents,route_distance_m,requested_payment_method,web_passenger_id,platform_fee_percent,platform_fee_cents";
+    let rideQuery=await paged(db.from("nave_wa_ride_requests").select(rideSelect).eq("quote_is_test_only",false).order("created_at",{ascending:false}).order("id"),page);
+    if(rideQuery.error)rideQuery=await paged(db.from("nave_wa_ride_requests").select("id,status,created_at,updated_at,accepted_at,accepted_driver_id,accepted_vehicle_id,fare_quote_cents,route_distance_m,requested_payment_method,web_passenger_id").eq("quote_is_test_only",false).order("created_at",{ascending:false}).order("id"),page);
+    const rows=read(rideQuery);
     const ids=rows.map(x=>x.id);
     if(!ids.length)return respond(res,rows,page);
     const [orders,paid,receipts]=await Promise.all([
@@ -419,6 +423,40 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
     if(!ok)return res.sendStatus(409);
     return res.json({reviewed:true});
   },true,true));
+
+  app.get("/central/api/taxa-zero",protect(async(_req,res)=>{
+    const day=saoPauloDay(new Date());
+    try{read(await timed(db.rpc("nave_assign_zero_fee_day",{p_day:day})));}catch{}
+    const settings=read(await timed(db.from("nave_zero_fee_settings").select("enabled,slot_count,hour_threshold,updated_at").eq("singleton",true).maybeSingle()));
+    const summary=read(await timed(db.from("nave_zero_fee_days").select("day,assigned_at,slot_count,hour_threshold,eligible_count").eq("day",day).maybeSingle()));
+    const assigned=read(await timed(db.from("nave_zero_fee_assignments").select("driver_id,rank,previous_online_seconds,last_zero_fee_day,approved_at").eq("day",day).order("rank").limit(200)));
+    const drivers=read(await timed(db.from("driver_profiles").select("user_id,driver_code,reviewed_at,created_at").eq("status","approved").eq("ear_verified",true).eq("background_check_verified",true).order("driver_code").limit(300)));
+    const ids=[...new Set([...(assigned||[]).map(x=>x.driver_id),...(drivers||[]).map(x=>x.user_id)])];
+    const names=ids.length?read(await timed(db.from("user_profiles").select("user_id,display_name").in("user_id",ids))):[];
+    const nameById=new Map((names||[]).map(n=>[n.user_id,n.display_name]));
+    const codeById=new Map((drivers||[]).map(d=>[d.user_id,d.driver_code]));
+    const hours=[];
+    for(const driver of drivers||[]){
+      const seconds=read(await timed(db.rpc("nave_driver_online_seconds",{p_driver:driver.user_id,p_day:day})));
+      hours.push({driver_id:driver.user_id,driver_code:driver.driver_code,display_name:nameById.get(driver.user_id)||"Cadastro",online_seconds:Number(seconds)||0,assigned:(assigned||[]).some(a=>a.driver_id===driver.user_id)});
+    }
+    return res.json({
+      day,settings:settings||{enabled:true,slot_count:20,hour_threshold:6},summary:summary||null,
+      assignments:(assigned||[]).map(row=>({...row,driver_code:codeById.get(row.driver_id)||"",display_name:nameById.get(row.driver_id)||"Cadastro"})),
+      hours,rows:[],hasMore:false,page:0
+    });
+  }));
+
+  app.post("/central/api/taxa-zero",protect(async(req,res,s)=>{
+    const enabled=req.body?.enabled, slotCount=req.body?.slotCount, hourThreshold=req.body?.hourThreshold;
+    if(typeof enabled!=="boolean"||!Number.isInteger(slotCount)||typeof hourThreshold!=="number"||!Number.isFinite(hourThreshold))return res.sendStatus(400);
+    const result=await timed(s.client.rpc("nave_admin_update_zero_fee_settings",{p_enabled:enabled,p_slot_count:slotCount,p_hour_threshold:hourThreshold}));
+    if(result.error){
+      if(["P0001","23514","42501"].includes(result.error.code))return res.status(409).json({error:"Configuração não registrada."});
+      throw result.error;
+    }
+    return res.json({saved:true});
+  },true));
 
   app.get("/central/api/auditoria",protect(async(req,res)=>{
     const page=getPage(req);if(page===null)return res.sendStatus(400);

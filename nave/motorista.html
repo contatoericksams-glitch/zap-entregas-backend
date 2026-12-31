@@ -5,8 +5,8 @@
 <title>NAVE | Motorista</title>
 <link rel="manifest" href="/motorista-assets/app.webmanifest">
 <link rel="icon" href="/motorista-assets/nave-192.svg">
-<link rel="stylesheet" href="/motorista-assets/app.css?v=6">
-<script defer src="/motorista-assets/app.js?v=11"></script>
+<link rel="stylesheet" href="/motorista-assets/app.css?v=7">
+<script defer src="/motorista-assets/app.js?v=12"></script>
 </head><body><main>
 <header><p class="brand">NAVE <span>PRIMEIRA CLASSE</span></p><h1>Painel do motorista</h1></header>
 <p id="message" role="status" aria-live="polite"></p>
@@ -65,6 +65,12 @@
 </section>
 <section id="panel" hidden>
 <div class="bar"><span id="driver"></span><button id="logout" class="quiet" type="button">Sair</button></div>
+<section id="fee-card" class="card" hidden aria-labelledby="fee-title">
+<h2 id="fee-title">Taxa de hoje</h2>
+<p id="fee-today"></p>
+<p id="fee-hours"></p>
+<p id="fee-progress"></p>
+</section>
 <section id="active" class="card" hidden aria-labelledby="active-title">
 <h2 id="active-title">Corrida em andamento</h2><p id="ride-status"></p>
 <dl><dt>Embarque</dt><dd id="pickup"></dd><dt>Destino</dt><dd id="destination"></dd><dt>Valor</dt><dd id="fare"></dd></dl><div id="ride-action"></div><div id="trip-gps" hidden><p id="trip-gps-status" aria-live="polite"></p><button id="trip-gps-button" class="quiet" type="button">Compartilhar trajeto</button></div>

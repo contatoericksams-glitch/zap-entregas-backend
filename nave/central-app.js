@@ -113,7 +113,8 @@ const tabMeta={
   motoristas:["Motoristas","Cadastros reais da base NAVE. A decisão sobre cada arquivo depende da conferência humana e revisão independente."],
   inscricoes:["Inscrições e PIN","Acompanhe as provas de contato e o envio de documentos. O PIN permite apenas acesso ao cadastro pendente; não comprova identidade documental, não aprova motorista nem libera corridas."],
   corridas:["Corridas, pagamentos e repasses","Somente corridas comerciais registradas. Não são exibidos endereços ou mensagens dos passageiros. Confirmado significa conciliação registrada no sistema, não comprovante enviado pelo cliente. O repasse é apenas acompanhamento de valores brutos; não há transferência nem cálculo de comissão aqui."],
-  auditoria:["Histórico de revisão","Mudanças de estado registradas pela base, com identificador do responsável e data/hora."]
+  auditoria:["Histórico de revisão","Mudanças de estado registradas pela base, com identificador do responsável e data/hora."],
+  "taxa-zero":["Taxa zero do dia","As vagas do dia são calculadas uma vez e ficam registradas. Desligar o programa faz todos pagarem 15% na hora. Mudar vagas ou horas vale para o próximo cálculo, não reabre o dia já gravado."]
 };
 function recordTitle(name,detail,status,action){
   const box=el("article",null,"record"), line=el("div",null,"row"), left=el("div");
@@ -177,6 +178,7 @@ function rideRow(row){
   box.append(el("small","Pagamento: "+(p?(p.confirmed?"Confirmado pelo provedor: "+money(p.amount_cents)+" em "+date(p.confirmed_at):"Não conciliado ("+label(p.status)+")"):"Sem pedido de pagamento")+" · "+(row.requested_payment_method||"Forma não definida")));
   box.append(el("small","Recibo: "+label(row.receipt_state)));
   box.append(el("small","Repasse: "+(row.payout_status==="awaiting_financial_reconciliation"?"Aguardando apuração financeira; nenhum repasse confirmado neste painel.":"Sem valor elegível confirmado nesta corrida.")));
+  if(row.platform_fee_percent!=null)box.append(el("small","Taxa da plataforma nesta corrida: "+row.platform_fee_percent+"%"+(row.platform_fee_cents==null?"":" · "+money(row.platform_fee_cents))));
   if(row.incident_available&&!dashboardSession?.temporary)box.append(control("Apurar incidente específico",()=>openIncident(row.id)));
   return box;
 }
@@ -204,6 +206,34 @@ $("incident-form").addEventListener("submit",async e=>{
   finally{button.disabled=false;busy=false;}
 });
 document.addEventListener("visibilitychange",()=>{if(document.hidden){clearIncident();incidentRide=null;$("incident-box").hidden=true;}});
+function hoursText(seconds){
+  const total=Math.max(0,Math.floor(Number(seconds)||0));
+  return Math.floor(total/3600)+" h "+String(Math.floor((total%3600)/60)).padStart(2,"0")+" min";
+}
+function zeroFeeView(data){
+  const box=el("div");
+  const settings=data.settings||{};
+  box.append(el("p","Dia "+(data.day||"—")+" · Programa "+(settings.enabled?"ligado":"desligado")+" · "+(settings.slot_count||20)+" vagas · meta de "+(settings.hour_threshold||6)+" h."));
+  if(data.summary)box.append(el("small","Cálculo de hoje: "+data.summary.eligible_count+" elegíveis, gravado em "+date(data.summary.assigned_at)+"."));
+  const form=el("form",null,"card");
+  const enabled=el("label","Programa ligado");const enabledInput=el("input");enabledInput.type="checkbox";enabledInput.checked=settings.enabled!==false;enabled.append(enabledInput);
+  const slots=el("label","Vagas por dia");const slotsInput=el("input");slotsInput.type="number";slotsInput.min="1";slotsInput.max="200";slotsInput.value=String(settings.slot_count||20);slots.append(slotsInput);
+  const hours=el("label","Horas online no dia anterior");const hoursInput=el("input");hoursInput.type="number";hoursInput.min="0.5";hoursInput.max="24";hoursInput.step="0.5";hoursInput.value=String(settings.hour_threshold||6);hours.append(hoursInput);
+  const save=control("Salvar configuração",async()=>{
+    try{
+      await request("taxa-zero",{body:{enabled:enabledInput.checked,slotCount:Number(slotsInput.value),hourThreshold:Number(hoursInput.value)}});
+      say("Configuração registrada.",true);await loadTab();
+    }catch(e){say(statusText(e));}
+  },"primary");
+  form.append(enabled,slots,hours,save);box.append(form);
+  box.append(el("h3","Vagas de hoje"));
+  if(!data.assignments?.length)box.append(el("p","Nenhuma vaga de taxa zero hoje.","muted"));
+  for(const row of data.assignments||[])box.append(recordTitle((row.display_name||"Cadastro")+" · "+(row.driver_code||""),"Posição "+row.rank+" · "+hoursText(row.previous_online_seconds)+" no dia anterior"+(row.last_zero_fee_day?" · última taxa zero "+row.last_zero_fee_day:" · ainda não teve taxa zero"),"0%"));
+  box.append(el("h3","Horas online hoje"));
+  if(!data.hours?.length)box.append(el("p","Nenhum motorista aprovado.","muted"));
+  for(const row of data.hours||[])box.append(recordTitle((row.display_name||"Cadastro")+" · "+(row.driver_code||""),hoursText(row.online_seconds)+(row.assigned?" · taxa zero hoje":" · taxa 15% hoje")));
+  return box;
+}
 function auditRow(row){
   return recordTitle(row.record_kind+" · "+String(row.record_id).slice(0,12),
     date(row.occurred_at)+" · Responsável "+(row.actor_id||"sistema")+" · Motorista "+row.driver_id,label(row.old_status)+" → "+label(row.new_status));
@@ -219,6 +249,7 @@ async function loadTab(){
     const d=await request(tab+"?page="+page);
     if(run!==serial||!dashboardSession)return;
     more=d.hasMore;$("page").textContent="Página "+(page+1);
+    if(tab==="taxa-zero"){$("results").replaceChildren(zeroFeeView(d));$("prev").disabled=true;$("next").disabled=true;return;}
     const renderer={motoristas:driverRow,inscricoes:inscriptionRow,corridas:rideRow,auditoria:auditRow}[tab];
     $("results").replaceChildren(...(d.rows.length?d.rows.map(renderer):[el("p","Nenhum registro nesta lista.","muted")]));
     $("prev").disabled=page===0;$("next").disabled=!more;
