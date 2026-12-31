@@ -1,15 +1,15 @@
 # Continuidade — zap-entregas-backend
 
-Atualização: 2026-12-31. `nave-whatsapp-mvp` e `main` receberam a correção do formulário de cadastro do passageiro.
+Atualização: 2026-12-31. Branch `cursor/nave-logo-oficial-b281` a partir de `nave-whatsapp-mvp` (`96704b5`).
 
 ## Estado
-O cadastro do passageiro mostra cada rótulo acima do campo, com CPF mascarado e selfie por botão. A exceção documental master e o login da Central por e-mail continuam no ar.
+O logo oficial da NAVE foi recriado em SVG e passou a ser o cabeçalho das páginas públicas, dos apps e da Central. Os e-mails de código continuam no modelo atual do Supabase/Brevo; o HTML com o logo está em `nave/email/otp.html` e ainda precisa ser colado no painel de autenticação.
 
 ## Publicação
-O deploy de `nave-whatsapp-mvp` está no ar. Render não teve variável alterada. O cache do app do passageiro passou a `nave-passenger-shell-v10`.
+Ainda não mesclado. Render não teve variável alterada. O cache do app do passageiro passa a `nave-passenger-shell-v11` depois do deploy.
 
 ## Testes
-`node --test nave/*.test.js`: 92 testes passaram. O formulário foi conferido em 360 px. No ar, a página e o CSS novos já são servidos.
+`node --test nave/*.test.js`: 94 testes passaram. Campanhas, passageiro e privacidade foram conferidos em 360 px no servidor local.
 
 ## Próxima ação
-No celular, abrir `/passageiro/`, confirmar o e-mail e conferir o cadastro antes de pedir a corrida.
+Mesclar em `nave-whatsapp-mvp` e `main`, conferir o SVG no ar e atualizar o modelo de e-mail OTP no painel do Supabase.
