@@ -2,7 +2,7 @@
 const $ = (id) => document.getElementById(id);
 const money = new Intl.NumberFormat("pt-BR", {style:"currency",currency:"BRL"});
 let token = "", model = null, loading = false, accepting = false, online = false, presenceBusy = false;
-let gpsRide = "", gpsWatch = null, gpsLast = 0, gpsBusy = false;
+let gpsRide = "", gpsWatch = null, gpsLast = 0, gpsBusy = false, gpsPausedRide = "";
 let gpsSavedAt = 0, gpsSamples = 0, gpsStaleTimer = null, gpsStarted = 0;
 function renderGpsFreshness() {
   if (!gpsRide) return;
@@ -22,7 +22,7 @@ function stopTripGps(note = "") {
 }
 function startTripGps() {
   const id = model?.ride?.id;
-  if (gpsWatch !== null || !token || !id || !model?.tripGpsEnabled || model.ride.status !== "in_progress") return;
+  if (gpsWatch !== null || !token || !id || !["accepted","arriving","in_progress"].includes(model?.ride?.status)) return;
   if (!window.isSecureContext || !navigator.geolocation) {
     stopTripGps("Localização indisponível neste navegador."); return;
   }
@@ -33,13 +33,13 @@ function startTripGps() {
   gpsWatch = navigator.geolocation.watchPosition(async (pos) => {
     // A browser may still supply an occasional fresh fix while not visible.
     // It may also suspend this watcher; no background guarantee is implied.
-    if (id !== gpsRide || !token || model?.ride?.status!=="in_progress" || gpsBusy || Date.now() - gpsLast < 8000) return;
-    if (!Number.isFinite(pos.timestamp) || Math.abs(Date.now()-pos.timestamp) > 15000 || !Number.isFinite(pos.coords.accuracy) || pos.coords.accuracy > 50) {
+    if (id !== gpsRide || !token || !["accepted","arriving","in_progress"].includes(model?.ride?.status) || gpsBusy || Date.now() - gpsLast < 5000) return;
+    if (!Number.isFinite(pos.timestamp) || Math.abs(Date.now()-pos.timestamp) > 15000 || !Number.isFinite(pos.coords.accuracy) || pos.coords.accuracy > 80) {
       $("trip-gps-status").textContent="Aguardando um sinal de GPS mais preciso."; return;
     }
     gpsLast = Date.now(); gpsBusy = true;
     try {
-      const got = await request("corridas/"+encodeURIComponent(id)+"/localizacao",{
+      const got = await request("corridas/"+encodeURIComponent(id)+"/posicao",{
         latitude:pos.coords.latitude,longitude:pos.coords.longitude,accuracy:pos.coords.accuracy,
       });
       if (id===gpsRide && got.saved) { gpsSavedAt=Date.now();gpsSamples++;renderGpsFreshness(); }
@@ -57,7 +57,8 @@ function startTripGps() {
   });
 }
 $("trip-gps-button").addEventListener("click", () => {
-  if (gpsWatch===null) startTripGps(); else stopTripGps("Compartilhamento pausado.");
+  if (gpsWatch===null) { gpsPausedRide = ""; startTripGps(); }
+  else { gpsPausedRide = gpsRide; stopTripGps("Compartilhamento pausado."); }
 });
 
 
@@ -128,9 +129,10 @@ function render() {
   if (model.vehicles.some(v => v.id === current)) $("vehicles").value = current;
   $("active").hidden = !model.ride;
   const ride = model.ride;
-  const canShare = model.tripGpsEnabled && ride?.status === "in_progress";
+  const canShare = Boolean(ride && ["accepted","arriving","in_progress"].includes(ride.status));
   $("trip-gps").hidden = !canShare;
   if (gpsRide && (!canShare || gpsRide!==ride.id)) stopTripGps();
+  if (canShare && gpsWatch===null && gpsPausedRide!==ride.id) startTripGps();
   $("ride-status").textContent = ride ? ({accepted:ride.paymentConfirmed?"Pagamento confirmado. Vá ao embarque.":model.paymentAvailable===false?"Reserva feita. O pagamento ainda não está liberado. Não saia. Se o pagamento não for confirmado, a reserva termina e você fica livre.":"Reserva aguardando pagamento. Não saia ainda.",arriving:"Chegada registrada. Confirme o local com o passageiro.",in_progress:"Viagem iniciada."})[ride.status] || "" : "";
   $("pickup").textContent = ride?.pickup_label ?? "";
   $("destination").textContent = ride?.destination_label ?? "";
