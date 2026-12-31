@@ -1,6 +1,7 @@
 "use strict";
 const {createHmac,randomBytes,createHash}=require("node:crypto");
 const {loadApprovedDriverPhoto}=require("./driver-card");
+const {haversineMeters,estimateFromDistance,etaMinutes,progressPercent,ratingBadge,contactLinks,bannerFor,decodePolyline,createTrackRouter,lookupPlace}=require("./ride-track");
 const {createPassengerProfile}=require("./passenger-profile");
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const emailPattern=/^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -65,12 +66,68 @@ function createPassengerAccount({db,env=process.env,clientFactory,now=Date.now,m
   // No rides can be linked by the public endpoints. Future trusted transaction
   // must set ride_id atomically only after actual eligible-driver dispatch.
   if(!q.ride_id){const reg=await registration(s.authUser);return {status:Date.parse(q.expires_at)>now()?"quote_ready":"expired",fareCents:q.fare_cents,...reg,rideRequestAvailable:Date.parse(q.expires_at)>now()&&await webReady()&&reg.profileComplete};}
-  const ride=read(await timed(db.from("nave_wa_ride_requests").select("id,status,quote_is_test_only,fare_quote_cents,requested_payment_method").eq("id",q.ride_id).maybeSingle()));
+  const ride=read(await timed(db.from("nave_wa_ride_requests").select("id,status,quote_is_test_only,fare_quote_cents,requested_payment_method,accepted_driver_id,accepted_vehicle_id,pickup_google_confirmed_id,destination_google_confirmed_id").eq("id",q.ride_id).maybeSingle()));
   if(!ride||ride.quote_is_test_only!==false||Number(ride.fare_quote_cents)!==Number(q.fare_cents))return {error:"nao_encontrado"};
   const paid=read(await timed(db.rpc("nave_prepaid_confirmed",{p_ride:ride.id})))===true;
-  // Checkout intentionally not exposed until web-native driver identification
-  // and transactional booking are implemented; do not bypass WhatsApp proof.
-  return {status:ride.status,fareCents:q.fare_cents,paymentConfirmed:paid,paymentAvailable:paymentReady(),checkoutAvailable:ride.status==="accepted"&&!paid&&paymentReady()&&await webReady()&&read(await timed(db.rpc("nave_identification_accepted",{p_ride:ride.id})))===true};
+  const base={status:ride.status,fareCents:q.fare_cents,paymentConfirmed:paid,paymentAvailable:paymentReady(),checkoutAvailable:ride.status==="accepted"&&!paid&&paymentReady()&&await webReady()&&read(await timed(db.rpc("nave_identification_accepted",{p_ride:ride.id})))===true};
+  if(["accepted","arriving","in_progress"].includes(ride.status))Object.assign(base,await tracking(s,ride,paid));
+  return base;
+ }
+ const trackRouter=createTrackRouter({env});
+ const routeCache=new Map();
+ async function tracking(s,ride,paid){
+  const track={banner:bannerFor(ride.status,paymentReady(),null),paymentNote:null,driver:null,pickup:null,destination:null,position:null,etaMinutes:null,distanceMeters:null,progress:0,route:[],contact:contactLinks(env.NAVE_PUBLIC_WHATSAPP_E164||"",String(ride.id).slice(0,8)),arrivalBlocked:!paid};
+  if(!paid&&ride.status==="accepted")track.paymentNote="O pagamento ainda não está liberado. A chegada só pode ser confirmada depois do pagamento. Se o pagamento não for liberado, a reserva termina.";
+  try{
+   let points=read(await timed(db.from("nave_ride_track_points").select("pickup_lat,pickup_lng,destination_lat,destination_lng,initial_distance_m").eq("ride_id",ride.id).maybeSingle()));
+   if(!points?.pickup_lat){
+    const pickup=await lookupPlace(ride.pickup_google_confirmed_id,{env});
+    const destination=await lookupPlace(ride.destination_google_confirmed_id,{env});
+    if(pickup||destination){
+     points={pickup_lat:pickup?.lat??null,pickup_lng:pickup?.lng??null,destination_lat:destination?.lat??null,destination_lng:destination?.lng??null,initial_distance_m:points?.initial_distance_m??null};
+     await timed(db.from("nave_ride_track_points").upsert({ride_id:ride.id,...points,updated_at:new Date().toISOString()},{onConflict:"ride_id"}));
+    }
+   }
+   if(points?.pickup_lat!=null)track.pickup={lat:Number(points.pickup_lat),lng:Number(points.pickup_lng),label:"Ponto de embarque"};
+   if(points?.destination_lat!=null)track.destination={lat:Number(points.destination_lat),lng:Number(points.destination_lng)};
+   const live=read(await timed(db.from("nave_ride_live_position").select("lat,lng,sampled_at,accuracy_m").eq("ride_id",ride.id).eq("driver_id",ride.accepted_driver_id).maybeSingle()));
+   if(live&&Date.parse(live.sampled_at)>now()-45000)track.position={lat:Number(live.lat),lng:Number(live.lng),sampledAt:live.sampled_at};
+   const target=ride.status==="in_progress"?track.destination:track.pickup;
+   if(track.position&&target){
+    const cacheKey=ride.id+":"+ride.status;
+    const cached=routeCache.get(cacheKey);
+    let route=cached&&now()-cached.at<15000?cached.route:null;
+    if(!route){
+     try{route=trackRouter?await trackRouter(track.position,target):null;}catch{route=null;}
+     if(!route)route=estimateFromDistance(haversineMeters(track.position,target));
+     if(route)routeCache.set(cacheKey,{at:now(),route});
+    }
+    if(route){
+     track.distanceMeters=route.distanceMeters;track.etaMinutes=etaMinutes(route.durationSeconds);track.route=route.polyline?decodePolyline(route.polyline):[track.position,target];
+     let initial=points?.initial_distance_m;
+     if(!initial&&route.distanceMeters>0){initial=route.distanceMeters;await timed(db.from("nave_ride_track_points").upsert({ride_id:ride.id,pickup_lat:points?.pickup_lat??null,pickup_lng:points?.pickup_lng??null,destination_lat:points?.destination_lat??null,destination_lng:points?.destination_lng??null,initial_distance_m:initial,updated_at:new Date().toISOString()},{onConflict:"ride_id"}));}
+     track.progress=progressPercent(initial||route.distanceMeters,route.distanceMeters);
+    }
+   }
+   track.banner=bannerFor(ride.status,paymentReady(),track.etaMinutes);
+   track.driver=await driverCard(s,ride);
+  }catch{track.driver=await driverCard(s,ride).catch(()=>null);}
+  return {track};
+ }
+ async function driverCard(s,ride){
+  if(!ride.accepted_driver_id||!ride.accepted_vehicle_id)return null;
+  const [u,v,rating,photo,consent]=await Promise.all([
+   timed(db.from("user_profiles").select("display_name").eq("user_id",ride.accepted_driver_id).maybeSingle()),
+   timed(db.from("vehicles").select("make,model,plate").eq("id",ride.accepted_vehicle_id).eq("driver_id",ride.accepted_driver_id).eq("status","approved").maybeSingle()),
+   timed(db.rpc("nave_driver_rating",{p_driver:ride.accepted_driver_id})),
+   photoLoader(db,ride.accepted_driver_id),
+   timed(db.from("nave_web_driver_photo_consent").select("driver_id").eq("driver_id",ride.accepted_driver_id).maybeSingle()),
+  ]);
+  const vehicle=read(v),name=read(u)?.display_name;
+  if(!name||!vehicle?.plate)return null;
+  const badge=ratingBadge(read(rating)?.[0]);
+  const photoOk=read(consent)&&photo?.jpeg;
+  return {name,make:vehicle.make,model:vehicle.model,plate:vehicle.plate,vehicle:[vehicle.make,vehicle.model].filter(Boolean).join(" "),rating:badge,photo:photoOk?"data:image/jpeg;base64,"+photo.jpeg.toString("base64"):null};
  }
   // Pedido e despacho não dependem do pagamento. A cobrança continua atrás de mp.readyForNew().
   const webReady=async()=>env.NAVE_PASSENGER_WEB_COMMERCIAL==="true"&&env.NAVE_COMMERCIAL_DISPATCH==="true"&&env.NAVE_COMMERCIAL_DRIVER_ACCEPTANCE==="true"&&read(await timed(db.rpc("nave_web_release_ready")))===true;

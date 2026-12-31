@@ -188,6 +188,35 @@
  });
  function hideCard(){
   cardProof=null;cardShown=false;$("driver-identification").hidden=true;$("driver-photo").removeAttribute("src");$("driver-identity").textContent="";$("driver-ack").disabled=true;$("ride-checkout").hidden=true;$("checkout-link").replaceChildren();
+  $("ride-track").hidden=true;$("track-details").hidden=true;
+ }
+ let mapConfig=null;
+ function showTrack(track){
+  if(!track){$("ride-track").hidden=true;return;}
+  $("ride-track").hidden=false;
+  $("track-banner").textContent=track.banner||"Acompanhe a corrida";
+  $("track-distance").textContent=track.distanceMeters!=null?(track.distanceMeters/1000).toLocaleString("pt-BR",{maximumFractionDigits:1})+" km":"Aguardando a localização do motorista.";
+  $("track-progress-bar").style.width=(Number(track.progress)||0)+"%";
+  $("track-note").textContent=track.paymentNote||(!track.position?"A posição aparece quando o motorista compartilhar a localização no painel.":"");
+  const driver=track.driver;
+  $("track-card").hidden=!driver;
+  if(driver){
+   $("track-photo").src=driver.photo||"";
+   $("track-photo").hidden=!driver.photo;
+   $("track-rating").textContent=driver.rating?.label||"Novo";
+   $("track-plate").textContent=driver.plate||"";
+   $("track-who").textContent=[driver.name,driver.vehicle].filter(Boolean).join(" · ");
+   $("track-details-photo").src=driver.photo||"";
+   $("track-details-rating").textContent=driver.rating?.label||"Novo";
+   $("track-details-plate").textContent=driver.plate||"";
+   $("track-details-who").textContent=[driver.name,driver.vehicle].filter(Boolean).join(" · ");
+  }
+  const contact=track.contact||{};
+  for(const [id,url] of [["track-message",contact.messageUrl],["track-call",contact.callUrl]]){
+   const link=$(id);link.hidden=!url;if(url){link.href=url;link.target="_blank";link.rel="noopener noreferrer";}
+  }
+  $("track-contact-note").textContent=contact.relay?"Mensagem e ligação passam pelo WhatsApp da NAVE. O número pessoal do motorista não é mostrado.":"O contato com o motorista é feito pela NAVE. O número pessoal não é compartilhado.";
+  if(window.NaveTrack)void NaveTrack.render(track,mapConfig);
  }
  async function requestRide(method){
   if(!currentQuote||activeQuote)return;
@@ -209,6 +238,7 @@
    $("ride-cancel").hidden=!["dispatching","accepted"].includes(result.status)||result.paymentConfirmed===true;
    if(result.status==="completed"){lastCompletedQuote=activeQuote;$("ride-receipt").hidden=false;}
    if(["expired","cancelled","completed"].includes(result.status)){hideCard();activeQuote=null;$("pickup").disabled=false;$("destination").disabled=false;for(const b of document.querySelectorAll("[data-clear]"))b.disabled=false;return;}
+   showTrack(result.track||null);
    if(result.status==="accepted"&&!result.paymentConfirmed){
      if(!cardShown){
       const card=await post("account/card",{session:await getSession(),quoteId:activeQuote});
@@ -223,7 +253,9 @@
  }
  $("ride-pix").addEventListener("click",()=>requestRide("PIX"));$("ride-card-pay").addEventListener("click",()=>requestRide("CARD"));
  $("ride-refresh").addEventListener("click",refreshRide);
- setInterval(()=>{if(activeQuote&&authenticated&&!document.hidden)void refreshRide();},10000);
+ setInterval(()=>{if(activeQuote&&authenticated&&!document.hidden)void refreshRide();},4000);
+ $("track-card").addEventListener("click",()=>{$("track-details").hidden=false;});
+ $("track-details-close").addEventListener("click",()=>{$("track-details").hidden=true;});
  $("driver-ack").addEventListener("click",async()=>{
   if(!activeQuote||!cardProof)return;
   try{await post("account/ack",{session:await getSession(),quoteId:activeQuote,proof:cardProof});$("driver-ack").disabled=true;await refreshRide();}
@@ -300,7 +332,7 @@
  $("close-guide").addEventListener("click",()=>{guide.hidden=true;install.focus();});
  if("serviceWorker" in navigator&&window.isSecureContext)navigator.serviceWorker.register("/passageiro/sw.js",{scope:"/passageiro/"}).catch(()=>{});
  window.addEventListener("offline",()=>{notice.textContent="Você está sem conexão. A busca de endereço precisa de internet.";});
- fetch("/passageiro/api/config",{cache:"no-store",credentials:"same-origin"}).then(r=>r.ok?r.json():{}).then(r=>{$("open-account").hidden!==undefined&&($("open-account").hidden=r.accountConfigured!==true);}).catch(()=>{});
+ fetch("/passageiro/api/config",{cache:"no-store",credentials:"same-origin"}).then(r=>r.ok?r.json():{}).then(r=>{mapConfig=r;$("open-account").hidden!==undefined&&($("open-account").hidden=r.accountConfigured!==true);}).catch(()=>{});
  try{
   const saved=JSON.parse(sessionStorage.getItem(sessionKey)||"null");
   if(saved&&typeof saved.session==="string"){

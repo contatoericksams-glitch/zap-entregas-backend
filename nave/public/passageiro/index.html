@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#08111f"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>NAVE | Passageiro</title><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png"><link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
+<link rel="stylesheet" href="style.css"><script defer src="track.js"></script><script defer src="app.js"></script>
 </head><body>
 <header class="top"><a href="/passageiro/" aria-label="NAVE, página inicial" class="wordmark"><span class="lightning">ϟ</span> NAVE<span class="subbrand">MOBILIDADE</span></a><button id="open-account" hidden type="button" class="install">Minha conta</button><button id="install" class="install" type="button">Instalar app</button></header>
 <main>
@@ -60,6 +60,38 @@
 <div id="ride-actions" hidden><h3>Solicitar corrida</h3><p id="ride-pay-note">Escolha Pix ou cartão. Nenhuma cobrança é feita agora. O pagamento será pedido somente depois que um motorista aceitar, quando essa etapa estiver liberada.</p>
 <button id="ride-pix" type="button" class="primary">Solicitar com Pix</button><button id="ride-card-pay" type="button" class="primary">Solicitar com cartão</button></div>
 <div id="ride-live" hidden><p id="ride-state" role="status" aria-live="polite"></p><button id="ride-refresh" type="button" class="install">Atualizar corrida</button><button id="ride-cancel" type="button" class="install" hidden>Cancelar corrida</button><button id="ride-receipt" type="button" class="install" hidden>Ver recibo</button><pre id="receipt-text" hidden></pre><button id="receipt-download" type="button" class="install" hidden>Baixar recibo</button></div>
+<section id="ride-track" class="ride-track" hidden aria-label="Acompanhamento da corrida">
+<div id="track-map" class="track-map" role="img" aria-label="Mapa com o ponto de embarque e a posição do motorista"></div>
+<p class="track-credit" id="track-credit">Mapa</p>
+<div class="track-sheet">
+<p id="track-banner" class="track-banner">Motorista a caminho</p>
+<p id="track-distance" class="track-distance"></p>
+<div class="track-progress" aria-hidden="true"><span id="track-progress-bar"></span></div>
+<p id="track-note" class="track-note"></p>
+<button id="track-card" type="button" class="track-card" hidden>
+<img id="track-photo" alt="" width="64" height="64">
+<span class="track-plate" id="track-plate"></span>
+<span class="track-rating" id="track-rating">Novo</span>
+<span class="track-who" id="track-who"></span>
+</button>
+<div class="track-actions">
+<a id="track-message" class="install" hidden>Mensagem</a>
+<a id="track-call" class="install" hidden>Ligar pela NAVE</a>
+</div>
+<p id="track-contact-note" class="track-note"></p>
+</div>
+</section>
+<div id="track-details" class="track-details" hidden>
+<div class="track-details-card">
+<h3>Informações do motorista</h3>
+<img id="track-details-photo" alt="Foto do motorista aprovado" width="96" height="96">
+<p class="track-rating" id="track-details-rating">Novo</p>
+<p class="track-plate" id="track-details-plate"></p>
+<p id="track-details-who"></p>
+<p class="track-note">A foto aprovada identifica o motorista. Confira a placa antes de embarcar.</p>
+<button id="track-details-close" type="button" class="primary">Fechar</button>
+</div>
+</div>
 <div id="driver-identification" hidden><h3>Sua Nave foi reservada</h3><img id="driver-photo" alt="Foto do motorista aprovado" width="160" height="160" decoding="async"><p id="driver-identity"></p><button id="driver-ack" type="button" class="primary" disabled>Conferi os dados do motorista</button><button id="ride-checkout" type="button" class="primary" hidden>Continuar para pagamento</button><p id="checkout-link"></p></div>
 </section>
 <section id="install-guide" class="guide" hidden aria-live="polite"><h2>Leve a NAVE com você</h2><p id="install-instructions"></p><button id="close-guide" type="button">Entendi</button></section>
