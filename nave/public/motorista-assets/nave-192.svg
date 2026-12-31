@@ -1,1 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192"><rect width="192" height="192" rx="36" fill="#081629"/><path d="M52 140V52h17l54 58V52h17v88h-17L69 82v58Z" fill="#93c5fd"/></svg>
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" role="img" aria-label="NAVE">
+  <title>NAVE</title>
+  <rect width="192" height="192" rx="35" fill="#07101d"/>
+  <path d="M 96 42.239999999999995 C 107.8272 79.44192, 112.55808 84.1728, 149.76 96 C 112.55808 107.8272, 107.8272 112.55808, 96 149.76 C 84.1728 112.55808, 79.44192 107.8272, 42.239999999999995 96 C 79.44192 84.1728, 84.1728 79.44192, 96 42.239999999999995 Z" fill="#3ec8f5"/>
+</svg>
