@@ -99,22 +99,29 @@ function hoursLabel(seconds) {
 }
 function renderFee(fee) {
   const card = $("fee-card");
-  if (!fee || fee.feePercent == null) { card.hidden = true; return; }
+  if (!fee) { card.hidden = true; return; }
   card.hidden = false;
   const threshold = Number(fee.hourThreshold) || 6;
   const slots = Number(fee.slotCount) || 20;
-  if (fee.programEnabled === false) {
-    $("fee-today").textContent = "O programa de taxa zero está desligado. A taxa de hoje é 15%.";
-  } else if (Number(fee.feePercent) === 0) {
-    $("fee-today").textContent = "Hoje sua taxa é 0%.";
-  } else {
-    $("fee-today").textContent = "Hoje sua taxa é 15%.";
-  }
+  const daily = ((Number(fee.dailyFeeCents) || 2000) / 100).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
+  if (fee.assignedToday) $("fee-today").textContent = "Hoje: taxa zero.";
+  else if (fee.billingEnabled && fee.dailyPaidToday) $("fee-today").textContent = "Hoje: diária paga.";
+  else if (fee.billingEnabled) $("fee-today").textContent = "Hoje: diária " + daily + ".";
+  else $("fee-today").textContent = "Hoje: taxa zero. A cobrança da diária está desligada.";
   $("fee-hours").textContent = "Tempo online hoje: " + hoursLabel(fee.onlineSecondsToday) + ".";
   const missing = Math.max(0, threshold * 3600 - (Number(fee.onlineSecondsToday) || 0));
   $("fee-progress").textContent = fee.thresholdReachedToday
     ? "Você já completou " + threshold + " h hoje e concorre às " + slots + " vagas de taxa zero de amanhã. Se mais de " + slots + " motoristas completarem, a vaga não é garantida."
     : "Faltam " + hoursLabel(missing) + " para " + threshold + " h. Ao completar, você concorre às " + slots + " vagas de taxa zero de amanhã. Se mais de " + slots + " motoristas completarem, a vaga não é garantida.";
+  const needPay = fee.billingEnabled && !fee.assignedToday && !fee.dailyPaidToday;
+  $("fee-pay").hidden = !needPay;
+  $("fee-pay").textContent = needPay
+    ? (fee.dailyPendingToday ? "Comprovante enviado. Aguarde a Central confirmar a diária de " + daily + "." : "Pague a diária de " + daily + " para receber corridas hoje.")
+    : "";
+  $("fee-pix").hidden = !needPay || !fee.navePixKey;
+  $("fee-pix").textContent = fee.navePixKey ? "Pix da NAVE: " + fee.navePixKey : "";
+  $("fee-receipt-label").hidden = !needPay || fee.dailyPendingToday;
+  $("fee-receipt-send").hidden = !needPay || fee.dailyPendingToday;
 }
 function render() {
   if (!model) return;
@@ -126,6 +133,7 @@ function render() {
     note.textContent=model.exceptionUntil?"Envie os documentos pendentes até "+new Date(model.exceptionUntil).toLocaleDateString("pt-BR",{timeZone:"America/Sao_Paulo"})+".":"";
   }
   renderFee(model.fee);
+  if ($("pix-key") && document.activeElement !== $("pix-key")) $("pix-key").value = model.pixKey || model.fee?.pixKey || "";
   const current = $("vehicles").value;
   $("vehicles").replaceChildren(...model.vehicles.map(v => {
     const opt = document.createElement("option"); opt.value = v.id;
@@ -138,7 +146,7 @@ function render() {
   $("trip-gps").hidden = !canShare;
   if (gpsRide && (!canShare || gpsRide!==ride.id)) stopTripGps();
   if (canShare && gpsWatch===null && gpsPausedRide!==ride.id) startTripGps();
-  $("ride-status").textContent = ride ? ({accepted:ride.paymentConfirmed?"Pagamento confirmado. Vá ao embarque.":model.paymentAvailable===false?"Reserva feita. O pagamento ainda não está liberado. Não saia. Se o pagamento não for confirmado, a reserva termina e você fica livre.":"Reserva aguardando pagamento. Não saia ainda.",arriving:"Chegada registrada. Confirme o local com o passageiro.",in_progress:"Viagem iniciada."})[ride.status] || "" : "";
+  $("ride-status").textContent = ride ? ({accepted:"Corrida aceita. Vá ao embarque.",arriving:"Chegada registrada. Confirme o local com o passageiro.",in_progress:"Viagem iniciada.",completed:ride.requested_payment_method==="CASH"?"Viagem concluída. Receba o valor em dinheiro e confirme.":"Viagem concluída. Receba o Pix e confirme o pagamento."})[ride.status] || "" : "";
   $("pickup").textContent = ride?.pickup_label ?? "";
   $("destination").textContent = ride?.destination_label ?? "";
   $("fare").textContent = ride ? price(ride.fare_quote_cents) : "";
@@ -152,7 +160,7 @@ function render() {
   $("web-photo-consent").hidden=!model.webConsentEnabled;
   $("web-photo-consent-button").textContent=model.photoConsent?"Revogar identificação no app":"Autorizar identificação no app";
   $("ride-action").replaceChildren();
-  if(ride?.paymentConfirmed){
+  if(ride && ride.status!=="completed"){
     for(const [label,url] of [["Abrir embarque no Google Maps",ride.pickupNavigation],["Abrir destino no Google Maps",ride.destinationNavigation]]){
       if(typeof url!=="string"||!url.startsWith("https://www.google.com/maps/dir/?"))continue;
       const link=document.createElement("a");link.textContent=label;link.href=url;link.target="_blank";link.rel="noopener noreferrer";$("ride-action").append(link,document.createElement("br"));
@@ -164,9 +172,14 @@ function render() {
       const action = document.createElement("button");
       action.type="button";
       action.textContent=({arriving:"Cheguei ao embarque",in_progress:model.tripGpsEnabled?"Confirmar local e iniciar com GPS":"Confirmar local e iniciar",completed:"Encerrar corrida"})[next];
-      action.disabled=accepting || (["arriving","in_progress"].includes(next) && !ride.paymentConfirmed);
+      action.disabled=accepting;
       action.addEventListener("click",()=>advance(ride.id,next));
       $("ride-action").append(action);
+    } else if (ride.status==="completed" && !ride.directPaymentConfirmed) {
+      const paid = document.createElement("button");
+      paid.type="button"; paid.textContent="Recebi o pagamento"; paid.disabled=accepting;
+      paid.addEventListener("click",()=>confirmPayment(ride.id));
+      $("ride-action").append(paid);
     }
   }
   $("empty").textContent = ride ? "Conclua a corrida atual antes de aceitar outra." : !model.vehicles.length
@@ -188,6 +201,7 @@ async function refresh() {
   try {
     if (online && !presenceBusy) {
       await request("disponibilidade",{available:true,vehicleId:$("vehicles").value});
+      pingPosition();
     }
     const result = await request("painel");
     if (before === token) {model = result; render();}
@@ -222,6 +236,24 @@ async function advance(id,next) {
   } catch(e){if(token===before)failure(e);}
   finally {accepting=false;if(token===before){render();await refresh();}}
 }
+async function confirmPayment(id) {
+  if (!token || accepting || loading) return;
+  accepting = true; render();
+  const before = token;
+  try {
+    await request("corridas/"+encodeURIComponent(id)+"/recebido",{});
+    if (token===before) message("Pagamento confirmado.");
+  } catch (e) { if (token===before) failure(e); }
+  finally { accepting=false; if (token===before) { render(); await refresh(); } }
+}
+function pingPosition() {
+  if (!online || !token || !navigator.geolocation) return;
+  navigator.geolocation.getCurrentPosition((pos) => {
+    if (!online || !token) return;
+    if (!Number.isFinite(pos.coords.accuracy) || pos.coords.accuracy > 80) return;
+    request("posicao",{latitude:pos.coords.latitude,longitude:pos.coords.longitude,accuracy:pos.coords.accuracy}).catch(()=>{});
+  }, () => {}, {enableHighAccuracy:true,maximumAge:10000,timeout:8000});
+}
 async function take(id) {
   if (accepting || loading || !token || !$("vehicles").value) return;
   accepting = true; render();
@@ -250,6 +282,36 @@ $("logout").addEventListener("click", async () => {
   logout(); message("Você saiu do painel.");
 });
 $("refresh").addEventListener("click", () => {message(""); return refresh();});
+$("pix-save")?.addEventListener("click", async () => {
+  if (!token) return;
+  try {
+    const saved = await request("chave-pix",{pixKey:$("pix-key").value});
+    if (model) model.pixKey = saved.pixKey;
+    message("Chave Pix salva.");
+  } catch (e) { failure(e); }
+});
+$("fee-receipt-send")?.addEventListener("click", async () => {
+  const file = $("fee-receipt").files?.[0];
+  if (!token || !file) { message("Escolha o comprovante da diária."); return; }
+  try {
+    const receiptBase64 = await fileToBase64(file);
+    await request("diaria",{mime:file.type,receiptBase64});
+    message("Comprovante enviado. Aguarde a confirmação da Central.");
+    await refresh();
+  } catch (e) { failure(e); }
+});
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result || "");
+      const comma = text.indexOf(",");
+      resolve(comma >= 0 ? text.slice(comma + 1) : text);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
 document.addEventListener("visibilitychange",refresh);
 window.setInterval(refresh,10000);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/motorista/sw.js").catch(() => {});

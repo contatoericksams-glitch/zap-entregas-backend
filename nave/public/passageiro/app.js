@@ -146,7 +146,7 @@
    if(r.profileRequired&&!r.profileAvailable)$("account-status").textContent="O cadastro de segurança será disponibilizado assim que a NAVE concluir sua preparação. Nenhuma corrida ou cobrança foi criada.";
    else if(r.profileRequired)$("account-status").textContent="Complete seu cadastro para solicitar sua primeira corrida.";
    else if(r.profileComplete&&!r.rideRequestAvailable)$("account-status").textContent="Cadastro concluído. A solicitação de corridas ainda não está disponível. Você já pode consultar valores.";
-   else if(r.rideRequestAvailable&&r.paymentAvailable===false)$("ride-pay-note").textContent="Escolha Pix ou cartão. Nenhuma cobrança será feita agora. O pagamento e a confirmação da viagem serão liberados em breve.";
+   else if(r.rideRequestAvailable)$("ride-pay-note").textContent="Escolha Pix ao motorista ou dinheiro. Você paga o motorista direto no fim da viagem. A NAVE não cobra a corrida.";
    if(!$("passenger-profile").hidden)$("passenger-profile").scrollIntoView({behavior:"smooth",block:"nearest"});
   }catch{$("account-status").textContent="Esta consulta venceu ou não está disponível. Consulte o valor novamente.";}
  }
@@ -227,40 +227,66 @@
   $("track-contact-note").textContent=contact.relay?"Mensagem e ligação passam pelo WhatsApp da NAVE. O número pessoal do motorista não é mostrado.":"O contato com o motorista é feito pela NAVE. O número pessoal não é compartilhado.";
   if(window.NaveTrack)void NaveTrack.render(track,mapConfig);
  }
+ function showDirectPay(result){
+  const box=$("direct-pay");
+  if(!result||result.status!=="completed"){box.hidden=true;return;}
+  box.hidden=false;
+  const fare=new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL"}).format(Number(result.fareCents||0)/100);
+  $("direct-pay-fare").textContent="Valor da corrida: "+fare+".";
+  if(result.paymentConfirmed){
+   $("direct-pay-note").textContent="O motorista confirmou o recebimento. Pagamento direto ao motorista.";
+   $("direct-pay-key").hidden=true;$("direct-pay-copy").hidden=true;return;
+  }
+  if(result.paymentMethod==="CASH"){
+   $("direct-pay-note").textContent="Pague o valor em dinheiro ao motorista. Ele confirma o recebimento no painel.";
+   $("direct-pay-key").hidden=true;$("direct-pay-copy").hidden=true;return;
+  }
+  $("direct-pay-note").textContent=result.driverPixKey?"Pague o motorista com Pix, usando a chave abaixo.":"O motorista ainda não cadastrou a chave Pix. Combine o Pix direto com ele.";
+  $("direct-pay-key").hidden=!result.driverPixKey;
+  $("direct-pay-key").textContent=result.driverPixKey||"";
+  $("direct-pay-copy").hidden=!result.driverPixKey;
+ }
  async function requestRide(method){
   if(!currentQuote||activeQuote)return;
   $("ride-pix").disabled=true;$("ride-card-pay").disabled=true;
   try{
    const r=await post("account/request",{session:await getSession(),quoteId:currentQuote,method});
-   $("ride-state").textContent=r.status==="no_driver"?"Nenhum motorista disponível. Nenhuma cobrança foi criada.":r.status==="sent"||r.status==="already"?"Estamos buscando motoristas na sua região…":"Não foi possível solicitar esta corrida agora.";
+   $("ride-state").textContent=r.status==="no_driver"?"Nenhum motorista disponível.":r.status==="sent"||r.status==="already"?"Estamos buscando motoristas na sua região…":"Não foi possível solicitar esta corrida agora.";
    $("ride-live").hidden=false;
    if(["sent","already"].includes(r.status)){activeQuote=currentQuote;$("ride-actions").hidden=true;$("pickup").disabled=true;$("destination").disabled=true;for(const b of document.querySelectorAll("[data-clear]"))b.disabled=true;await refreshRide();}
-  }catch(e){if(e.code==="perfil_obrigatorio")await bindCurrent();else $("account-status").textContent="A solicitação ainda não está disponível. Nenhuma cobrança foi criada.";}
+  }catch(e){if(e.code==="perfil_obrigatorio")await bindCurrent();else $("account-status").textContent="A solicitação ainda não está disponível.";}
   finally{$("ride-pix").disabled=false;$("ride-card-pay").disabled=false;}
  }
  async function refreshRide(){
   if(!activeQuote||rideRefreshing||!authenticated)return;rideRefreshing=true;
   try{
    const result=await post("account/status",{session:await getSession(),quoteId:activeQuote});
-   const labels={dispatching:"Estamos buscando motoristas na sua região…",accepted:result.paymentConfirmed?"Pagamento confirmado. Aguarde sua Nave.":result.paymentAvailable===false?"Motorista aceitou. O pagamento e a confirmação da viagem serão liberados em breve. Nenhuma cobrança foi feita. Se o pagamento não for liberado, a reserva termina e o motorista fica livre.":"Motorista aceitou. Confira os dados antes de pagar.",arriving:"A sua Nave chegou.",in_progress:"Viagem em andamento.",completed:"Viagem concluída.",expired:result.paymentAvailable===false?"A reserva terminou porque o pagamento ainda não está liberado. Nenhuma cobrança foi feita.":"O prazo terminou.",cancelled:"Corrida cancelada."};
+   const labels={dispatching:"Estamos buscando motoristas na sua região…",accepted:"Motorista aceitou. Confira os dados antes do embarque.",arriving:"A sua Nave chegou.",in_progress:"Viagem em andamento.",completed:result.paymentConfirmed?"Viagem concluída. Pagamento confirmado pelo motorista.":"Viagem concluída. Pague o motorista direto.",expired:"O prazo terminou.",cancelled:"Corrida cancelada."};
    $("ride-state").textContent=labels[result.status]||"Acompanhe a corrida.";
-   $("ride-cancel").hidden=!["dispatching","accepted"].includes(result.status)||result.paymentConfirmed===true;
+   $("ride-cancel").hidden=!["dispatching","accepted"].includes(result.status);
+   showDirectPay(result);
    if(result.status==="completed"){lastCompletedQuote=activeQuote;$("ride-receipt").hidden=false;}
-   if(["expired","cancelled","completed"].includes(result.status)){hideCard();activeQuote=null;$("pickup").disabled=false;$("destination").disabled=false;for(const b of document.querySelectorAll("[data-clear]"))b.disabled=false;return;}
+   if(["expired","cancelled"].includes(result.status)||(result.status==="completed"&&result.paymentConfirmed)){hideCard();activeQuote=null;$("pickup").disabled=false;$("destination").disabled=false;for(const b of document.querySelectorAll("[data-clear]"))b.disabled=false;if(result.status!=="completed")showDirectPay(null);return;}
+   if(result.status==="completed"){hideCard();return;}
    showTrack(result.track||null);
-   if(result.status==="accepted"&&!result.paymentConfirmed){
+   if(result.status==="accepted"){
      if(!cardShown){
       const card=await post("account/card",{session:await getSession(),quoteId:activeQuote});
       if(!/^data:image\/jpeg;base64,[-+/=A-Za-z0-9]+$/.test(card.photo||""))throw Error("photo");
       cardProof=card.proof??null;cardShown=true;$("driver-identity").textContent=card.name+" · "+card.vehicle+" · "+card.plate;
       $("driver-ack").disabled=true;$("driver-identification").hidden=false;
-      $("driver-photo").onload=()=>{$("driver-ack").disabled=card.acknowledged===true;if(card.acknowledged===true&&result.paymentAvailable!==false)$("ride-checkout").hidden=false;};$("driver-photo").onerror=()=>{hideCard();};
+      $("driver-photo").onload=()=>{$("driver-ack").disabled=card.acknowledged===true;};$("driver-photo").onerror=()=>{hideCard();};
       $("driver-photo").src=card.photo;
      }
-   }else if(result.paymentConfirmed){$("ride-checkout").hidden=true;$("checkout-link").replaceChildren();}
+   }
   }catch(error){if(error.code==="sessao")invalidateSession();$("ride-state").textContent="Ainda não foi possível consultar a corrida. Se necessário, confirme seu e-mail novamente.";}finally{rideRefreshing=false;}
  }
- $("ride-pix").addEventListener("click",()=>requestRide("PIX"));$("ride-card-pay").addEventListener("click",()=>requestRide("CARD"));
+ $("ride-pix").addEventListener("click",()=>requestRide("PIX_DRIVER"));$("ride-card-pay").addEventListener("click",()=>requestRide("CASH"));
+ $("direct-pay-copy").addEventListener("click",async()=>{
+  const key=$("direct-pay-key").textContent;if(!key)return;
+  try{await navigator.clipboard.writeText(key);$("direct-pay-note").textContent="Chave Pix copiada.";}
+  catch{$("direct-pay-note").textContent="Copie a chave Pix mostrada acima.";}
+ });
  $("ride-refresh").addEventListener("click",refreshRide);
  setInterval(()=>{if(activeQuote&&authenticated&&!document.hidden)void refreshRide();},4000);
  $("track-card").addEventListener("click",()=>{$("track-details").hidden=false;});
@@ -285,7 +311,7 @@
   $("account-status").textContent="";
   if(!r.found)return;
   $("ride-live").hidden=false;
-  if(r.status==="completed"){lastCompletedQuote=r.quoteId;$("ride-receipt").hidden=false;$("ride-state").textContent="Sua última viagem foi concluída.";return;}
+  if(r.status==="completed"){lastCompletedQuote=r.quoteId;activeQuote=r.quoteId;$("ride-receipt").hidden=false;$("ride-state").textContent="Sua última viagem foi concluída.";await refreshRide();return;}
   activeQuote=r.quoteId;currentQuote=null;$("ride-actions").hidden=true;
   $("pickup").disabled=true;$("destination").disabled=true;for(const b of document.querySelectorAll("[data-clear]"))b.disabled=true;
   await refreshRide();
@@ -314,10 +340,10 @@
   try{
    const response=await post("account/receipt",{session:await getSession(),quoteId:lastCompletedQuote});
    const r=response.receipt,p=r?.payload;
-   if(response.status!=="issued"||!p){$("ride-state").textContent=response.status==="pending_gps"?"Recibo aguardando conferência do registro GPS.":"Recibo ainda não disponível. Aguarde a Central.";return;}
+   if(response.status!=="issued"||!p){$("ride-state").textContent=response.status==="pending_payment"?"Recibo aguardando o motorista confirmar o recebimento.":response.status==="pending_gps"?"Recibo aguardando conferência do registro GPS.":"Recibo ainda não disponível. Aguarde a Central.";return;}
    const formatDate=x=>new Date(x).toLocaleString("pt-BR");
    const loc=id=>"https://www.google.com/maps/search/?api=1&query=local&query_place_id="+encodeURIComponent(id);
-   $("receipt-text").textContent=["NAVE MOBILIDADE | RECIBO DE CORRIDA",r.receipt_id,"Emitido: "+formatDate(r.issued_at),"Embarque (local selecionado): "+loc(p.pickup_place_id),"Destino (local selecionado): "+loc(p.destination_place_id),"Motorista: "+p.driver,"Veículo: "+p.vehicle+" · "+p.plate,"Início: "+formatDate(p.started_at),"Fim: "+formatDate(p.ended_at),"Distância registrada por GPS: "+(p.observed_distance_m/1000).toLocaleString("pt-BR",{maximumFractionDigits:2})+" km","Duração registrada: "+Math.round(p.duration_seconds/60)+" min","Total pago: "+new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL"}).format(p.total_cents/100),"Pagamento "+p.payment_method+" confirmado em "+formatDate(p.paid_at)].join("\n");
+   $("receipt-text").textContent=["NAVE MOBILIDADE | RECIBO DE CORRIDA",r.receipt_id,"Emitido: "+formatDate(r.issued_at),"Embarque (local selecionado): "+loc(p.pickup_place_id),"Destino (local selecionado): "+loc(p.destination_place_id),"Motorista: "+p.driver,"Veículo: "+p.vehicle+" · "+p.plate,"Início: "+formatDate(p.started_at),"Fim: "+formatDate(p.ended_at),"Distância registrada por GPS: "+(p.observed_distance_m/1000).toLocaleString("pt-BR",{maximumFractionDigits:2})+" km","Duração registrada: "+Math.round(p.duration_seconds/60)+" min","Total: "+new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL"}).format(p.total_cents/100),"Pagamento: "+(p.payment_note||"pago direto ao motorista")+" · "+(p.payment_method==="CASH"?"dinheiro":"Pix ao motorista")+" · confirmado em "+formatDate(p.paid_at)].join("\n");
    $("receipt-text").hidden=false;$("receipt-download").hidden=false;
   }catch{$("ride-state").textContent="Recibo temporariamente indisponível.";}
  });
