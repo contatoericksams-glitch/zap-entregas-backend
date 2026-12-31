@@ -154,6 +154,19 @@ function mountCommercialDriver(app, db, env = process.env) {
     return res.json({available:true});
   }));
 
+  app.post("/api/motorista/corridas/:id/posicao", protect(async (req,res,id) => {
+    const {latitude,longitude,accuracy} = req.body || {};
+    if (!UUID.test(req.params.id) || ![latitude,longitude,accuracy].every(Number.isFinite) ||
+        Math.abs(latitude)>90 || Math.abs(longitude)>180 || accuracy<0 || accuracy>80) return res.sendStatus(400);
+    const saved = read(await timed(db.rpc("nave_record_live_position",{
+      p_ride:req.params.id,p_driver:id,p_lat:latitude,p_lng:longitude,p_accuracy:accuracy,
+    })));
+    if (saved && env.NAVE_COMMERCIAL_TRIP_GPS === "true" && accuracy <= 50) {
+      try { await timed(db.rpc("nave_record_trip_gps",{p_ride:req.params.id,p_driver:id,p_lat:latitude,p_lng:longitude,p_accuracy:accuracy})); } catch {}
+    }
+    return res.json({saved:Boolean(saved)});
+  }));
+
   app.post("/api/motorista/corridas/:id/localizacao", protect(async (req,res,id) => {
     if (env.NAVE_COMMERCIAL_TRIP_GPS !== "true") return res.sendStatus(404);
     const {latitude,longitude,accuracy} = req.body || {};
