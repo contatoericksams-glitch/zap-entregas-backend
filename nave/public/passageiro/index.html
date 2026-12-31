@@ -43,19 +43,23 @@
 <section id="account-box" class="result" hidden>
 <div id="account-identify">
 <h2>Identifique-se</h2><p>Confirme seu e-mail para vincular consultas e acompanhar suas corridas na NAVE.</p>
-<label for="account-email">Seu e-mail</label><div class="input-line"><input type="email" id="account-email" autocomplete="email" maxlength="254" placeholder="nome@exemplo.com"></div>
+<label class="stack-label" for="account-email">Seu e-mail</label><div class="input-line"><input type="email" id="account-email" autocomplete="email" maxlength="254" placeholder="nome@exemplo.com"></div>
 <button id="account-send" type="button" class="primary">Enviar código</button>
-<div id="account-code-box" hidden><label for="account-code">Código recebido no e-mail</label><div class="input-line"><input id="account-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></div><button id="account-verify" type="button" class="primary">Confirmar e-mail</button></div>
+<div id="account-code-box" hidden><label class="stack-label" for="account-code">Código recebido no e-mail</label><div class="input-line"><input id="account-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></div><button id="account-verify" type="button" class="primary">Confirmar e-mail</button></div>
 </div>
 <p id="account-signed" class="account-signed" hidden><span id="account-signed-email"></span> · <button id="account-logout" type="button" class="text-button">Sair</button></p>
 <p id="account-status" role="status" aria-live="polite"></p>
 <form id="passenger-profile" hidden><h3>Cadastro para solicitar sua primeira corrida</h3><p>Para segurança do motorista, prevenção e apuração de incidentes e suporte, solicitamos estes dados antes de procurar um motorista. A consulta de valor continua livre. O e-mail é confirmado; os dados declarados e a foto não verificam sua identidade.</p>
-<label for="profile-name">Nome completo</label><input id="profile-name" autocomplete="name" maxlength="120" required>
-<label for="profile-address">Endereço residencial completo informado por você</label><textarea id="profile-address" autocomplete="street-address" maxlength="350" rows="3" required></textarea>
-<label for="profile-cpf">CPF</label><input id="profile-cpf" inputmode="numeric" autocomplete="off" maxlength="18" required>
-<label for="profile-selfie">Sua foto (selfie)</label><input id="profile-selfie" type="file" accept="image/jpeg,image/png" capture="user" required>
-<p>Os dados ficam em armazenamento privado, não são enviados ao motorista e não usamos reconhecimento facial ou biometria. O cadastro será mantido durante sua utilização da NAVE e poderá ser eliminado após 12 meses sem uso, salvo retenção necessária por lei ou incidente. Consulte a <a href="/privacidade.html">política de privacidade</a> e use o canal nela indicado para solicitar acesso, atualização ou eliminação. O cadastro é condição para solicitar a corrida, não para consultar valores.</p>
-<label><input id="profile-ack" type="checkbox" required> Li estas informações e confirmo que os dados informados são meus.</label>
+<label class="profile-field" for="profile-name">Nome completo<input id="profile-name" autocomplete="name" maxlength="120" required></label>
+<label class="profile-field" for="profile-address">Endereço residencial completo<textarea id="profile-address" autocomplete="street-address" maxlength="350" rows="3" required></textarea></label>
+<label class="profile-field" for="profile-cpf">CPF<input id="profile-cpf" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="000.000.000-00" required></label>
+<div class="profile-field"><span id="profile-selfie-label">Sua foto (selfie)</span>
+<input id="profile-selfie" class="visually-hidden" type="file" accept="image/*" capture="user">
+<button id="profile-selfie-button" type="button" class="install">Tirar ou escolher selfie</button>
+<img id="profile-selfie-preview" alt="Prévia da selfie" hidden>
+<p id="profile-selfie-status" class="profile-file-status">Nenhuma foto escolhida.</p></div>
+<details class="profile-privacy"><summary>Como usamos seus dados</summary><p>Os dados ficam em armazenamento privado, não são enviados ao motorista e não usamos reconhecimento facial ou biometria. O cadastro será mantido durante sua utilização da NAVE e poderá ser eliminado após 12 meses sem uso, salvo retenção necessária por lei ou incidente. Consulte a <a href="/privacidade">política de privacidade</a> e use o canal nela indicado para solicitar acesso, atualização ou eliminação. O cadastro é condição para solicitar a corrida, não para consultar valores.</p></details>
+<label class="profile-check"><input id="profile-ack" type="checkbox" required> Li estas informações e confirmo que os dados informados são meus.</label>
 <button id="profile-save" type="submit" class="primary">Salvar cadastro</button>
 <p id="profile-status" role="status" aria-live="polite"></p></form>
 <div id="ride-actions" hidden><h3>Solicitar corrida</h3><p id="ride-pay-note">Escolha Pix ou cartão. Nenhuma cobrança é feita agora. O pagamento será pedido somente depois que um motorista aceitar, quando essa etapa estiver liberada.</p>
