@@ -98,6 +98,7 @@ Campanha, opcionais:
 - `NAVE_GOOGLE_ADS_ID` no formato `AW-` seguido de números
 - `NAVE_META_PIXEL_ID` só com números
 - `NAVE_PUBLIC_WHATSAPP_E164` só com dígitos, com 55 e DDD
+- `NAVE_PUBLIC_LAUNCH_DATE` no formato `AAAA-MM-DD`. Se não for definida, vale `2027-01-07`. O aviso de lançamento some no dia seguinte a essa data, no horário de Brasília.
 
 Deixar desligadas até o Eric ligar:
 
