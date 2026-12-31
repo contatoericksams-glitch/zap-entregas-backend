@@ -120,6 +120,11 @@ function render() {
   if (!model) return;
   $("login").hidden = true; $("pin-login").hidden = true; $("panel").hidden = false;
   $("driver").textContent = model.driverCode || "Motorista";
+  const note=$("exception-note");
+  if(note){
+    note.hidden=!model.exceptionUntil;
+    note.textContent=model.exceptionUntil?"Envie os documentos pendentes até "+new Date(model.exceptionUntil).toLocaleDateString("pt-BR",{timeZone:"America/Sao_Paulo"})+".":"";
+  }
   renderFee(model.fee);
   const current = $("vehicles").value;
   $("vehicles").replaceChildren(...model.vehicles.map(v => {
@@ -366,7 +371,9 @@ async function loadDocuments() {
   try {
     const page=await request("documentos");
     if(before!==token || $("documents").hidden) return;
-    $("docs-state").textContent=page.status==="approved" ?
+    $("docs-state").textContent=page.exceptionUntil ?
+      "Envie os documentos pendentes até "+new Date(page.exceptionUntil).toLocaleDateString("pt-BR",{timeZone:"America/Sao_Paulo"})+"." :
+      page.status==="approved" ?
       "Revisão documental concluída. A operação depende da liberação da central. Saia e entre novamente para conferir o painel." :
       "Envie os documentos básicos e acompanhe a análise da Central. O cadastro não libera corridas automaticamente.";
     if(complementaryMode){

@@ -104,6 +104,15 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
   async function isMember(id){
     return UUID.test(id||"")&&Boolean(read(await timed(db.from("app_administrators").select("user_id").eq("user_id",id).maybeSingle())));
   }
+  async function isMaster(id){
+    return UUID.test(id||"")&&read(await timed(db.from("app_administrators").select("is_master").eq("user_id",id).maybeSingle()))?.is_master===true;
+  }
+  const exception=require("./document-exception");
+  async function activeException(driverId){
+    const row=read(await timed(db.from("nave_driver_document_exceptions").select("id,vehicle_id,reason,missing_documents,expires_at,revoked_at,vehicle_was_pending").eq("driver_id",driverId).is("revoked_at",null).maybeSingle()));
+    if(!row||Date.parse(row.expires_at)<=Date.now())return null;
+    return row;
+  }
   async function check(req,res,finished,allowTemporary=false){
     const s=session(req);
     if(!s||s.expires<=Date.now()||(finished&&!s.active)){res.sendStatus(401);return null;}
@@ -306,7 +315,7 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
   },{post:true}));
 
   app.get("/central/api/sessao",protect(async(_req,res,s)=>{
-    return res.json({authenticated:true,temporary:s.temporary===true,dispatchEnabled:env.NAVE_COMMERCIAL_DISPATCH==="true",
+    return res.json({authenticated:true,temporary:s.temporary===true,master:await isMaster(s.user),dispatchEnabled:env.NAVE_COMMERCIAL_DISPATCH==="true",
       platformCredentialVerified:env.NAVE_PLATFORM_CREDENTIAL_VERIFIED==="true",required:TYPES});
   },false,true));
 
@@ -322,7 +331,9 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
     const ids=list.map(x=>x.user_id);
     const names=ids.length?read(await timed(db.from("user_profiles").select("user_id,display_name").in("user_id",ids))):[];
     const namesById=new Map(names.map(n=>[n.user_id,n.display_name]));
-    return respond(res,list.map(x=>({...x,display_name:namesById.get(x.user_id)||"Cadastro",own:x.user_id===s.user})),page);
+    const exceptions=ids.length?read(await timed(db.from("nave_driver_document_exceptions").select("driver_id,expires_at,revoked_at").in("driver_id",ids).is("revoked_at",null))):[];
+    const exceptionById=new Map((exceptions||[]).filter(x=>Date.parse(x.expires_at)>Date.now()).map(x=>[x.driver_id,x.expires_at]));
+    return respond(res,list.map(x=>({...x,display_name:namesById.get(x.user_id)||"Cadastro",own:x.user_id===s.user,exception_until:exceptionById.get(x.user_id)||null})),page);
   }));
 
   app.get("/central/api/motoristas/:id",protect(async(req,res,s)=>{
@@ -337,8 +348,11 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
     const latest=new Map();for(const doc of read(documents))if(!latest.has(doc.document_type))latest.set(doc.document_type,doc);
     const required=Object.entries(TYPES).map(([key,label])=>({type:key,label,document:latest.get(key)||null}));
     const legacy=[...latest.entries()].filter(([key])=>!Object.hasOwn(TYPES,key)).map(([key,doc])=>({type:key,label:LEGACY[key]||"Documento anterior",document:doc}));
-    return res.json({profile:{...row,display_name:read(n)?.display_name||"Cadastro",own:id===s.user},
-      vehicles:read(vehicles),required,legacy,documentComplete:required.every(x=>x.document?.review_status==="approved")});
+    const current=await activeException(id);
+    return res.json({profile:{...row,display_name:read(n)?.display_name||"Cadastro",own:id===s.user,exception_until:current?.expires_at||null},
+      vehicles:read(vehicles),required,legacy,documentComplete:required.every(x=>x.document?.review_status==="approved"),
+      exception:current?{expires_at:current.expires_at,reason:current.reason,missing_documents:current.missing_documents}:null,
+      master:await isMaster(s.user)});
   }));
 
   app.get("/central/api/documentos/:id/arquivo",protect(async(req,res,s)=>{
@@ -380,6 +394,50 @@ function mountCentral(app,db,env=process.env,{clientFactory=createClient}={}) {
       throw result.error;
     }
     return res.json({reviewed:true});
+  },true));
+
+  app.post("/central/api/motoristas/:id/excecao",protect(async(req,res,s)=>{
+    if(!(await isMaster(s.user)))return res.sendStatus(403);
+    const id=req.params.id, reason=typeof req.body?.reason==="string"?req.body.reason.trim():"", expires=req.body?.expires;
+    if(!UUID.test(id)||req.body?.reviewed!==true||!exception.validReason(reason)||!exception.validExpiry(expires))return res.sendStatus(400);
+    if(id===s.user)return res.sendStatus(403);
+    const profile=read(await timed(db.from("driver_profiles").select("user_id,status").eq("user_id",id).maybeSingle()));
+    if(!profile||profile.status==="suspended")return res.sendStatus(404);
+    if(await activeException(id))return res.sendStatus(409);
+    const documents=read(await timed(db.from("driver_documents").select("document_type,review_status,uploaded_at,id").eq("driver_id",id).order("uploaded_at",{ascending:false}).order("id",{ascending:false}).limit(500)));
+    const latest=new Map();for(const doc of documents)if(!latest.has(doc.document_type))latest.set(doc.document_type,doc);
+    const missing=exception.REQUIRED.filter(type=>latest.get(type)?.review_status!=="approved");
+    const vehicles=read(await timed(db.from("vehicles").select("id,status,powertrain,created_at").eq("driver_id",id).order("created_at",{ascending:false}).limit(20)));
+    const vehicle=vehicles.find(v=>v.status==="approved"&&v.powertrain==="electric")||vehicles.find(v=>v.status==="pending"&&v.powertrain==="electric");
+    if(!vehicle)return res.sendStatus(409);
+    const expiresAt=exception.expiryInstant(expires);
+    if(vehicle.status==="pending"){
+      const updated=await timed(db.from("vehicles").update({status:"approved",updated_at:new Date().toISOString()}).eq("id",vehicle.id).eq("status","pending"));
+      if(updated.error)throw updated.error;
+    }
+    const inserted=await timed(db.from("nave_driver_document_exceptions").insert({
+      driver_id:id,vehicle_id:vehicle.id,granted_by:s.user,reason,missing_documents:missing,
+      vehicle_was_pending:vehicle.status==="pending",expires_at:expiresAt,
+    }).select("id").maybeSingle());
+    if(inserted.error||!inserted.data?.id){
+      if(vehicle.status==="pending")await timed(db.from("vehicles").update({status:"pending",updated_at:new Date().toISOString()}).eq("id",vehicle.id));
+      return res.sendStatus(409);
+    }
+    await timed(db.from("nave_driver_exception_audit").insert({exception_id:inserted.data.id,actor_id:s.user,driver_id:id,action:"granted",reason,missing_documents:missing,expires_at:expiresAt}));
+    await timed(db.from("nave_review_audit").insert({actor_id:s.user,driver_id:id,record_kind:"document_exception",record_id:inserted.data.id,old_status:reason.slice(0,80),new_status:"exception_until_"+expires}));
+    return res.json({granted:true,expires_at:expiresAt});
+  },true));
+
+  app.post("/central/api/motoristas/:id/excecao/revogar",protect(async(req,res,s)=>{
+    if(!(await isMaster(s.user)))return res.sendStatus(403);
+    const id=req.params.id;if(!UUID.test(id)||req.body?.reviewed!==true)return res.sendStatus(400);
+    const current=await activeException(id);if(!current)return res.sendStatus(409);
+    const revoked=await timed(db.from("nave_driver_document_exceptions").update({revoked_at:new Date().toISOString()}).eq("id",current.id).is("revoked_at",null));
+    if(revoked.error)throw revoked.error;
+    if(current.vehicle_was_pending)await timed(db.from("vehicles").update({status:"pending",updated_at:new Date().toISOString()}).eq("id",current.vehicle_id).eq("driver_id",id));
+    await timed(db.from("nave_driver_exception_audit").insert({exception_id:current.id,actor_id:s.user,driver_id:id,action:"revoked",reason:current.reason,missing_documents:current.missing_documents,expires_at:current.expires_at}));
+    await timed(db.from("nave_review_audit").insert({actor_id:s.user,driver_id:id,record_kind:"document_exception",record_id:current.id,old_status:"exception_active",new_status:"exception_revoked"}));
+    return res.json({revoked:true});
   },true));
 
   app.get("/central/api/corridas",protect(async(req,res,s)=>{
