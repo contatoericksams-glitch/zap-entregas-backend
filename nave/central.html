@@ -34,7 +34,16 @@
     <p class="muted" id="tab-description"></p><div id="results"></div>
     <div class="pagination"><button id="prev" class="quiet" type="button">Anterior</button><span id="page">Página 1</span><button id="next" type="button" class="quiet">Próxima</button></div>
   </section>
-  <section class="card" id="detail" hidden><div class="row"><h2 id="driver-heading">Revisão documental</h2><button class="quiet" id="close-detail" type="button">Fechar</button></div><p id="driver-info" class="muted"></p><div id="documents"></div><div id="vehicles"></div><div id="driver-decision"></div></section>
+  <section class="card" id="exception-dialog" hidden>
+  <h2>Aprovar como administrador master</h2>
+  <p class="guard">Exceção temporária. Os documentos continuam pendentes. Se não forem aprovados até a data, o motorista deixa de receber corridas.</p>
+  <p id="exception-missing"></p>
+  <p id="exception-app-warning" class="guard" hidden>O Seguro APP está entre os itens faltantes. A liberação não substitui a conferência desse seguro.</p>
+  <label>Motivo <textarea id="exception-reason" minlength="8" maxlength="280" required></textarea></label>
+  <label>Válida até <input id="exception-expiry" type="date" required></label>
+  <div class="actions"><button id="exception-confirm" class="primary" type="button">Confirmar exceção</button><button id="exception-cancel" class="quiet" type="button">Cancelar</button></div>
+</section>
+<section class="card" id="detail" hidden><div class="row"><h2 id="driver-heading">Revisão documental</h2><button class="quiet" id="close-detail" type="button">Fechar</button></div><p id="driver-info" class="muted"></p><div id="documents"></div><div id="vehicles"></div><div id="driver-decision"></div></section>
 </section>
 </main><footer>Central NAVE · Informações privadas e operações auditadas</footer>
 </body></html>
