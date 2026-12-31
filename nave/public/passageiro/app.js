@@ -2,7 +2,26 @@
 (() => {
  const $=id=>document.getElementById(id);
  const notice=$("notice"),hint=$("hint"),quote=$("quote"),result=$("result");
- const data={pickup:null,destination:null};let session=null,sessionPromise=null,quoteRun=0,routeReady=false,currentQuote=null,authenticated=false,cardProof=null,cardShown=false,activeQuote=null,lastCompletedQuote=null,rideRefreshing=false;
+ const data={pickup:null,destination:null};let session=null,sessionPromise=null,quoteRun=0,routeReady=false,currentQuote=null,authenticated=false,signedEmail="",cardProof=null,cardShown=false,activeQuote=null,lastCompletedQuote=null,rideRefreshing=false;
+ const sessionKey="nave-passenger-session";
+ function rememberSession(){try{if(session)sessionStorage.setItem(sessionKey,JSON.stringify({session,email:authenticated?signedEmail:"",routes:routeReady}));}catch{}}
+ function forgetSession(){try{sessionStorage.removeItem(sessionKey);}catch{}}
+ function showSignedIn(){
+  authenticated=true;
+  $("account-identify").hidden=true;
+  $("account-signed").hidden=false;
+  $("account-signed-email").textContent=signedEmail||"Conta confirmada";
+  $("account-box").hidden=false;
+  rememberSession();
+ }
+ function showSignedOut(){
+  authenticated=false;signedEmail="";
+  $("account-identify").hidden=false;
+  $("account-signed").hidden=true;
+  $("account-signed-email").textContent="";
+  $("account-send").hidden=false;$("account-email").hidden=false;$("account-code-box").hidden=true;
+  forgetSession();
+ }
  const msg={entrada:"Digite pelo menos três letras ou um endereço válido.",limite:"Limite temporário de consultas atingido. Tente novamente em alguns instantes.",limite_campo:"Este campo atingiu o limite de consultas. Inicie uma nova consulta se precisar.",limite_sessao:"Esta sessão atingiu o limite de consultas. Reabra o aplicativo para iniciar outra.",busca:"A busca está temporariamente indisponível. Tente novamente.",fora_area:"Escolha um endereço em Toledo, Ouro Verde do Oeste ou Novo Sobradinho.",sessao:"Sua sessão terminou. Escolha novamente os dois endereços.",indisponivel:"A consulta de endereços ainda não está disponível. Tente mais tarde.",confirme:"Confirme dois endereços diferentes.",rota:"O valor está indisponível agora. Seus endereços continuam selecionados.",aguarde:"Aguarde um instante e tente novamente.",desatualizado:"As sugestões foram atualizadas. Tente novamente."};
  function friendly(error){return msg[error?.code]||"Não foi possível concluir agora. Confira sua conexão e tente novamente.";}
  async function post(path,body,signal){
@@ -18,13 +37,13 @@
  function clearProfile(){const form=$("passenger-profile");form.reset();form.hidden=true;$("profile-status").textContent="";}
  function clearResult(){clearProfile();quoteRun++;if(!activeQuote)currentQuote=null;result.hidden=true;if(!activeQuote)$("account-box").hidden=true;updateQuote();}
  function invalidateSession(){
-  session=null;routeReady=false;authenticated=false;hideCard();$("account-logout").hidden=true;$("receipt-text").textContent="";$("receipt-text").hidden=true;$("receipt-download").hidden=true;$("account-box").hidden=false;$("account-send").hidden=false;$("account-email").hidden=false;$("account-code-box").hidden=true;for(const field of Object.values(data)){if(!field)continue;field.revision=null;field.selectedId=null;field.reset=true;field.status.textContent="Escolha o endereço novamente.";field.status.className="field-status";}
+  session=null;routeReady=false;hideCard();$("receipt-text").textContent="";$("receipt-text").hidden=true;$("receipt-download").hidden=true;showSignedOut();$("account-box").hidden=false;for(const field of Object.values(data)){if(!field)continue;field.revision=null;field.selectedId=null;field.reset=true;field.status.textContent="Escolha o endereço novamente.";field.status.className="field-status";}
   clearResult();
  }
  function getSession(){
   if(session)return Promise.resolve(session);
   if(sessionPromise)return sessionPromise;
-  sessionPromise=post("session",{}).then(r=>{session=r.session;routeReady=r.routesConfigured===true;updateQuote();return session;}).finally(()=>{sessionPromise=null;});
+  sessionPromise=post("session",{}).then(r=>{session=r.session;routeReady=r.routesConfigured===true;rememberSession();updateQuote();return session;}).finally(()=>{sessionPromise=null;});
   return sessionPromise;
  }
  for(const name of ["pickup","destination"]){
@@ -119,14 +138,15 @@
   const id=currentQuote;if(!id)return;
   try{const r=await post("account/bind",{session:await getSession(),quoteId:id});
    if(currentQuote!==id)return;
-   $("account-status").textContent="E-mail confirmado. Consulta vinculada à sua conta, válida até "+new Date(r.expiresAt).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})+". Nenhuma corrida ou cobrança foi criada.";
+   showSignedIn();
+   $("account-status").textContent="";
    $("ride-actions").hidden=!r.rideRequestAvailable;
    $("passenger-profile").hidden=!r.profileRequired||!r.profileAvailable;
-   if(r.profileRequired&&!r.profileAvailable)$("account-status").textContent="E-mail confirmado. O cadastro de segurança será disponibilizado assim que a NAVE concluir sua preparação. Nenhuma corrida ou cobrança foi criada.";
-   else if(r.profileRequired)$("account-status").textContent="E-mail confirmado. Complete seu cadastro para solicitar sua primeira corrida.";
+   if(r.profileRequired&&!r.profileAvailable)$("account-status").textContent="O cadastro de segurança será disponibilizado assim que a NAVE concluir sua preparação. Nenhuma corrida ou cobrança foi criada.";
+   else if(r.profileRequired)$("account-status").textContent="Complete seu cadastro para solicitar sua primeira corrida.";
    else if(r.profileComplete&&!r.rideRequestAvailable)$("account-status").textContent="Cadastro concluído. A solicitação de corridas ainda não está disponível. Você já pode consultar valores.";
    else if(r.rideRequestAvailable&&r.paymentAvailable===false)$("ride-pay-note").textContent="Escolha Pix ou cartão. Nenhuma cobrança será feita agora. O pagamento e a confirmação da viagem serão liberados em breve.";
-   $("account-send").hidden=true;$("account-email").hidden=true;$("account-code-box").hidden=true;
+   if(!$("passenger-profile").hidden)$("passenger-profile").scrollIntoView({behavior:"smooth",block:"nearest"});
   }catch{$("account-status").textContent="Esta consulta venceu ou não está disponível. Consulte o valor novamente.";}
  }
  $("account-send").addEventListener("click",async()=>{
@@ -137,7 +157,7 @@
  });
  $("account-verify").addEventListener("click",async()=>{
   const el=$("account-verify");el.disabled=true;
-  try{await post("account/verify",{session:await getSession(),code:$("account-code").value.trim()});authenticated=true;$("account-logout").hidden=false;$("account-code").value="";await recoverRide();if(currentQuote&&!activeQuote)await bindCurrent();}
+  try{await post("account/verify",{session:await getSession(),code:$("account-code").value.trim()});signedEmail=$("account-email").value.trim();showSignedIn();$("account-code").value="";await recoverRide();if(currentQuote&&!activeQuote)await bindCurrent();}
   catch{$("account-status").textContent="Código inválido ou expirado. Confira o código.";}
   finally{el.disabled=false;}
  });
@@ -220,8 +240,8 @@
  });
  async function recoverRide(){
   const r=await post("account/recover",{session:await getSession()});
-  $("account-send").hidden=true;$("account-email").hidden=true;$("account-code-box").hidden=true;
-  $("account-status").textContent="E-mail confirmado.";
+  showSignedIn();
+  $("account-status").textContent="";
   if(!r.found)return;
   $("ride-live").hidden=false;
   if(r.status==="completed"){lastCompletedQuote=r.quoteId;$("ride-receipt").hidden=false;$("ride-state").textContent="Sua última viagem foi concluída.";return;}
@@ -231,12 +251,12 @@
  }
  $("open-account").addEventListener("click",async()=>{
   $("account-box").hidden=false;
-  try{await getSession();if(authenticated)await recoverRide();else $("account-email").focus();}
+  try{await getSession();if(authenticated)await recoverRide();else{$("account-identify").hidden=false;$("account-email").focus();}}
   catch{$("account-status").textContent="A conta ainda não está disponível.";}
  });
  $("account-logout").addEventListener("click",async()=>{
   try{if(session)await post("account/logout",{session});}catch{}
-  activeQuote=null;lastCompletedQuote=null;currentQuote=null;invalidateSession();$("account-box").hidden=true;$("ride-live").hidden=true;$("ride-actions").hidden=true;
+  activeQuote=null;lastCompletedQuote=null;currentQuote=null;invalidateSession();$("account-box").hidden=true;$("ride-live").hidden=true;$("ride-actions").hidden=true;$("passenger-profile").hidden=true;
   $("account-email").value="";$("account-code").value="";$("account-status").textContent="";$("ride-state").textContent="";
   $("pickup").disabled=false;$("destination").disabled=false;for(const b of document.querySelectorAll("[data-clear]"))b.disabled=false;
  });
@@ -281,6 +301,13 @@
  if("serviceWorker" in navigator&&window.isSecureContext)navigator.serviceWorker.register("/passageiro/sw.js",{scope:"/passageiro/"}).catch(()=>{});
  window.addEventListener("offline",()=>{notice.textContent="Você está sem conexão. A busca de endereço precisa de internet.";});
  fetch("/passageiro/api/config",{cache:"no-store",credentials:"same-origin"}).then(r=>r.ok?r.json():{}).then(r=>{$("open-account").hidden!==undefined&&($("open-account").hidden=r.accountConfigured!==true);}).catch(()=>{});
+ try{
+  const saved=JSON.parse(sessionStorage.getItem(sessionKey)||"null");
+  if(saved&&typeof saved.session==="string"){
+   session=saved.session;signedEmail=typeof saved.email==="string"?saved.email:"";routeReady=saved.routes===true;updateQuote();
+   post("account/recover",{session}).then(async()=>{showSignedIn();await recoverRide();}).catch(()=>{session=null;routeReady=false;showSignedOut();$("account-box").hidden=true;updateQuote();});
+  }
+ }catch{}
  // Session creation only after typed search or explicit account opening, not page load.
  updateQuote();
 })();
