@@ -40,8 +40,11 @@ Aplicar somente as que ainda não estiverem no banco, nesta ordem:
 27. `20261225183000_passenger_incident_access.sql`
 28. `20261225184200_passenger_profile_enrollment_ready.sql`
 29. `20261230120000_whatsapp_google_commercial_dispatch.sql`
+30. `20261231200000_zero_fee_daily_slots.sql`
 
 A liberação comercial no banco (`nave_web_dispatch_release` e `nave_passenger_profile_release`) permanece falsa até decisão do Eric.
+
+A migração 30 cria o programa de taxa zero: ligado por padrão, 20 vagas por dia e meta de 6 horas. Não há variável nova no Render. A Central pode desligar o programa e mudar vagas e horas. A taxa de cada corrida fica gravada no aceite. O tempo online conta com sinal do app; a sessão termina após 2 minutos sem sinal.
 
 ## Variáveis
 

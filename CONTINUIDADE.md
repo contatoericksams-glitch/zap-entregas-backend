@@ -1,15 +1,15 @@
 # Continuidade — zap-entregas-backend
 
-Atualização: 2026-12-31. `nave-whatsapp-mvp` recebeu o ajuste do app do passageiro. `main` está sendo sincronizada.
+Atualização: 2026-12-31. `nave-whatsapp-mvp` recebeu a taxa zero diária. `main` está sendo sincronizada.
 
 ## Estado
-No app `/passageiro/`, o formulário Identifique-se some depois que o e-mail é confirmado. Fica só o e-mail e o link Sair. O cadastro de segurança some depois de salvo e a tela segue para Solicitar corrida.
+Programa de taxa zero por dia: 20 vagas, meta de 6 horas online no dia anterior, rodízio entre motoristas aprovados. Taxa normal 15%. A taxa de cada corrida é gravada no aceite. O programa começa ligado e a Central pode desligar.
 
 ## Publicação
 O serviço da NAVE publica a partir de `nave-whatsapp-mvp`. Render e banco não foram alterados.
 
 ## Testes
-Checagem local no navegador: identificação antes do código, formulário oculto depois da confirmação, sessão mantida ao recarregar e formulário de volta ao sair. Cadastro concluído não deixa o bloco de identificação.
+Regras de elegibilidade, virada do dia em America/Sao_Paulo, rodízio, empates e programa desligado. A página de campanha mostra a regra sem contador de vagas.
 
 ## Próxima ação
-Conferir se o deploy em `/passageiro/` já mostra o formulário oculto depois do e-mail confirmado.
+Aplicar `20261231200000_zero_fee_daily_slots.sql`. Sem essa migração, o painel de taxa e a gravação da taxa no aceite não funcionam.
