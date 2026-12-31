@@ -22,6 +22,7 @@ const {createMpService}=require("./mp-service");
 const path = require("node:path");
 const app = express();
 // Páginas públicas de privacidade e exclusão de dados da NAVE.
+app.get("/favicon.ico", (_req, res) => res.sendFile(path.join(__dirname, "public", "static", "brand", "favicon-32.png")));
 app.use(express.static(path.join(__dirname, "public"), { extensions: ["html"], index: false }));
 // Express static has index:false for the existing site. Serve the passenger
 // entry explicitly so the installed app start_url and offline shell work.
