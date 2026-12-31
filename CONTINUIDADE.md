@@ -1,15 +1,15 @@
 # Continuidade — zap-entregas-backend
 
-Atualização: 2026-12-31. `nave-whatsapp-mvp` e `main` receberam a exceção documental temporária do administrador master.
+Atualização: 2026-12-31. Branch `cursor/nave-formulario-perfil-b281`.
 
 ## Estado
-Na revisão documental da Central, o administrador master pode liberar motorista e veículo por exceção, com motivo e prazo. A validade é conferida no despacho e na entrada online. A exceção pode ser revogada. O app do motorista pede os documentos pendentes até a data.
+O cadastro do passageiro empilha rótulo e campo, com CPF mascarado e selfie por botão. A exceção documental master e o login da Central por e-mail continuam no ar.
 
 ## Publicação
-O deploy de `nave-whatsapp-mvp` está no ar. A migração `nave/migrations/20261231230000_document_exception.sql` foi aplicada na base NAVE. O único administrador atual ficou marcado como master. Render não teve variável alterada.
+Ainda não mesclado. Render não teve variável alterada.
 
 ## Testes
-`node --test nave/*.test.js`: 91 testes passaram. No ar, a Central e o app do motorista já servem os textos da exceção. A rota de exceção recusa acesso sem sessão.
+`node --test nave/*.test.js`: 92 testes passaram. O formulário foi conferido em 360 px.
 
 ## Próxima ação
-Eric entra na Central, abre um cadastro com documentos pendentes e usa “Aprovar como administrador master” se quiser liberar por exceção.
+Mesclar em `nave-whatsapp-mvp` e `main` e conferir o formulário no ar.
