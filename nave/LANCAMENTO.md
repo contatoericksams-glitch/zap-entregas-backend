@@ -41,10 +41,15 @@ Aplicar somente as que ainda não estiverem no banco, nesta ordem:
 28. `20261225184200_passenger_profile_enrollment_ready.sql`
 29. `20261230120000_whatsapp_google_commercial_dispatch.sql`
 30. `20261231200000_zero_fee_daily_slots.sql`
+31. `20261231210000_passenger_live_tracking.sql`
 
 A liberação comercial no banco (`nave_web_dispatch_release` e `nave_passenger_profile_release`) permanece falsa até decisão do Eric.
 
 A migração 30 cria o programa de taxa zero: ligado por padrão, 20 vagas por dia e meta de 6 horas. Não há variável nova no Render. A Central pode desligar o programa e mudar vagas e horas. A taxa de cada corrida fica gravada no aceite. O tempo online conta com sinal do app; a sessão termina após 2 minutos sem sinal.
+
+A migração 31 guarda a posição ao vivo do motorista só durante a corrida ativa. Sem ela, o mapa do passageiro não recebe a posição.
+
+Mapa: sem `NAVE_GOOGLE_MAPS_JS_KEY`, o app usa OpenStreetMap. Para usar o mapa do Google, é preciso ativar a Maps JavaScript API no Google Cloud e criar uma chave de navegador restrita ao site. As chaves atuais de Places e Routes continuam só no servidor. O tempo de chegada usa a Routes API quando `NAVE_GOOGLE_ROUTES_LOOKUP=true`; senão, usa uma estimativa. Mensagem e ligação abrem o WhatsApp da NAVE somente se `NAVE_PUBLIC_WHATSAPP_E164` estiver definido. O número pessoal do motorista não é enviado ao passageiro.
 
 ## Variáveis
 

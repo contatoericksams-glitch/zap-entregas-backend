@@ -78,7 +78,7 @@ function mountPassengerPlaces(app,supabase,{env=process.env,fetcher=globalThis.f
   if(create)return {};
   const id=parseToken(req.body?.session);const s=id&&sessions.get(id);
   if(!s||s.expires<=now()){fail(res,401,"sessao");return null;}
-  if(poll&&s.authUser){if((s.pollRequests??0)>=120){fail(res,429,"limite");return null;}s.pollRequests=(s.pollRequests??0)+1;}else{if(s.requests>=sessionRequestCap){fail(res,429,"limite_sessao");return null;}s.requests++;}
+  if(poll&&s.authUser){if((s.pollRequests??0)>=800){fail(res,429,"limite");return null;}s.pollRequests=(s.pollRequests??0)+1;}else{if(s.requests>=sessionRequestCap){fail(res,429,"limite_sessao");return null;}s.requests++;}
   return s;
  }
  const reserve=async()=>{
@@ -87,7 +87,11 @@ function mountPassengerPlaces(app,supabase,{env=process.env,fetcher=globalThis.f
  };
  const fieldState=()=>({googleToken:randomUUID(),sequence:-1,ids:new Set(),closed:false,verified:null,selecting:false,calls:0,details:0});
  const headers=mask=>({"X-Goog-Api-Key":env.NAVE_GOOGLE_PLACES_API_KEY,"X-Goog-FieldMask":mask});
- app.get?.("/passageiro/api/config",(_req,res)=>{res.set("Cache-Control","no-store, private");return res.json({accountConfigured:account.configured});});
+ app.get?.("/passageiro/api/config",(_req,res)=>{
+  res.set("Cache-Control","no-store, private");
+  const mapsJsKey=/^AIza[0-9A-Za-z_-]{20,}$/.test(env.NAVE_GOOGLE_MAPS_JS_KEY||"")?env.NAVE_GOOGLE_MAPS_JS_KEY:"";
+  return res.json({accountConfigured:account.configured,mapProvider:mapsJsKey?"google":"osm",mapsJsKey:mapsJsKey||undefined});
+ });
  app.post("/passageiro/api/session",(req,res)=>{
   if(!enter(req,res,true))return;
   if(sessions.size>=maxSessions)return fail(res,429,"limite");
