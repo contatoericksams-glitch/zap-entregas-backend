@@ -6,20 +6,26 @@
   "start_url": "/motorista/",
   "scope": "/motorista/",
   "display": "standalone",
-  "background_color": "#081629",
-  "theme_color": "#081629",
+  "background_color": "#07101d",
+  "theme_color": "#07101d",
   "icons": [
     {
-      "src": "/motorista-assets/nave-192.svg",
-      "sizes": "192x192",
+      "src": "/static/brand/nave-icon.svg",
+      "sizes": "512x512",
       "type": "image/svg+xml",
       "purpose": "any"
     },
     {
-      "src": "/motorista-assets/nave-512.svg",
-      "sizes": "512x512",
-      "type": "image/svg+xml",
+      "src": "/static/brand/nave-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "/static/brand/nave-icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }
