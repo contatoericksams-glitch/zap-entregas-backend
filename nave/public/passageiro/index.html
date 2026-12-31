@@ -40,11 +40,14 @@
 <p class="operational">Por enquanto, você pode consultar o valor da viagem. A solicitação de corridas será liberada quando a operação estiver disponível.</p>
 </section>
 <section id="account-box" class="result" hidden>
+<div id="account-identify">
 <h2>Identifique-se</h2><p>Confirme seu e-mail para vincular consultas e acompanhar suas corridas na NAVE.</p>
 <label for="account-email">Seu e-mail</label><div class="input-line"><input type="email" id="account-email" autocomplete="email" maxlength="254" placeholder="nome@exemplo.com"></div>
 <button id="account-send" type="button" class="primary">Enviar código</button>
 <div id="account-code-box" hidden><label for="account-code">Código recebido no e-mail</label><div class="input-line"><input id="account-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></div><button id="account-verify" type="button" class="primary">Confirmar e-mail</button></div>
-<p id="account-status" role="status" aria-live="polite"></p><button id="account-logout" type="button" class="install" hidden>Sair da conta</button>
+</div>
+<p id="account-signed" class="account-signed" hidden><span id="account-signed-email"></span> · <button id="account-logout" type="button" class="text-button">Sair</button></p>
+<p id="account-status" role="status" aria-live="polite"></p>
 <form id="passenger-profile" hidden><h3>Cadastro para solicitar sua primeira corrida</h3><p>Para segurança do motorista, prevenção e apuração de incidentes e suporte, solicitamos estes dados antes de procurar um motorista. A consulta de valor continua livre. O e-mail é confirmado; os dados declarados e a foto não verificam sua identidade.</p>
 <label for="profile-name">Nome completo</label><input id="profile-name" autocomplete="name" maxlength="120" required>
 <label for="profile-address">Endereço residencial completo informado por você</label><textarea id="profile-address" autocomplete="street-address" maxlength="350" rows="3" required></textarea>
