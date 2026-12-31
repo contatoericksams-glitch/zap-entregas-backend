@@ -3,6 +3,7 @@ const {createHmac,randomUUID,timingSafeEqual}=require("node:crypto");
 const {createGoogleRouteClient,googleRouteConfigured}=require("./google-route");
 const {quoteCents}=require("./primeira-classe");
 const {createPassengerAccount}=require("./passenger-account");
+const {publicLaunchNotice}=require("./campaign");
 const idPattern=/^[-\w]{6,160}$/;
 const fields=new Set(["pickup","destination"]);
 const clean=(v,max=150)=>typeof v==="string"?v.replace(/[\p{Cc}\p{Cf}<>]/gu," ").replace(/\s+/g," ").trim().slice(0,max):"";
@@ -90,7 +91,7 @@ function mountPassengerPlaces(app,supabase,{env=process.env,fetcher=globalThis.f
  app.get?.("/passageiro/api/config",(_req,res)=>{
   res.set("Cache-Control","no-store, private");
   const mapsJsKey=/^AIza[0-9A-Za-z_-]{20,}$/.test(env.NAVE_GOOGLE_MAPS_JS_KEY||"")?env.NAVE_GOOGLE_MAPS_JS_KEY:"";
-  return res.json({accountConfigured:account.configured,mapProvider:mapsJsKey?"google":"osm",mapsJsKey:mapsJsKey||undefined});
+  return res.json({accountConfigured:account.configured,mapProvider:mapsJsKey?"google":"osm",mapsJsKey:mapsJsKey||undefined,...publicLaunchNotice(env)});
  });
  app.post("/passageiro/api/session",(req,res)=>{
   if(!enter(req,res,true))return;
