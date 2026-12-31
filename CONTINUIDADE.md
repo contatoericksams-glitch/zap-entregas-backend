@@ -14,7 +14,8 @@ Migrações aplicadas em `mkeexsryqnaxsnshrfqn`: pagamento direto e diária, úl
 `node --test nave/*.test.js`: 95 testes passaram. A prévia visual da Central foi conferida em desktop e 390 px.
 
 ## Publicação
-Ainda não publicada neste registro. Próximo passo: mesclar em `nave-whatsapp-mvp` e `main` e conferir o deploy.
+`nave-whatsapp-mvp` (`d569e02`, PR #81) e `main` (PR #82) receberam a mudança. O deploy `dep-dcrdek5ckfvc73adpfa0` está no ar.
+`/central/` abre com a aba Motoristas ao vivo. `/central/assets/live.css` responde 200. O cache do passageiro está em `nave-passenger-shell-v12`.
 
 ## Próxima ação
-Publicar, conferir `/central/` ao vivo e o cache do passageiro `nave-passenger-shell-v12`.
+Entrar na Central e conferir a lista real: hoje há 2 cadastros em análise e nenhuma corrida registrada.
