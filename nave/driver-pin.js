@@ -66,7 +66,9 @@ function mountDriverPin(app,db,enabled,env) {
     ]);
     const p=read(profile),u=read(auth)?.user;
     if(!u?.email||!u.email_confirmed_at||u.is_anonymous||!p||p.status==="suspended")return res.sendStatus(403);
-    const mode=p.status==="approved"&&p.ear_verified&&p.background_check_verified?"driver":
+    let released=p.status==="approved"&&p.ear_verified&&p.background_check_verified;
+    if(!released){try{released=read(await timed(db.rpc("nave_driver_release_ok",{p_driver:state.driver_id})))===true;}catch{released=false;}}
+    const mode=released?"driver":
       ["pending","under_review","rejected"].includes(p.status)?"documents":null;
     if(!mode)return res.sendStatus(403);
     // Domain-separated digest bound to the already authenticated driver.

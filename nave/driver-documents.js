@@ -55,7 +55,12 @@ function mountDriverDocuments(app, db, enabled, env) {
         .eq("driver_id",id).in("document_type",TYPES).order("uploaded_at",{ascending:false}).limit(120)));
       const latest={};
       for(const row of docs) if(!Object.hasOwn(latest,row.document_type))latest[row.document_type]=row.review_status;
-      return res.json({status:profile.status,documents:latest,canSubmit:canSubmit(profile.status)});
+      let exceptionUntil=null;
+      try{
+        const row=read(await timed(db.from("nave_driver_document_exceptions").select("expires_at").eq("driver_id",id).is("revoked_at",null).maybeSingle()));
+        if(row&&Date.parse(row.expires_at)>Date.now())exceptionUntil=row.expires_at;
+      }catch{}
+      return res.json({status:profile.status,documents:latest,canSubmit:canSubmit(profile.status),exceptionUntil});
     } catch {
       console.warn("NAVE driver document list unavailable");
       return res.sendStatus(503);
